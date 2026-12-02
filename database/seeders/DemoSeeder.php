@@ -29,8 +29,10 @@ class DemoSeeder extends Seeder
 
         mt_srand(2026); // mismos datos en cada ejecución
         $hoy = Carbon::today();
+        $desde = Carbon::create($hoy->year - 1, 1, 1); // 1 de enero del año anterior (2025)
+        $mesesAtras = (int) $desde->diffInMonths($hoy->copy()->startOfMonth());
 
-        DB::transaction(function () use ($hoy) {
+        DB::transaction(function () use ($hoy, $desde, $mesesAtras) {
             $this->call(EstadoVentaSeeder::class);
             $estados = EstadoVenta::pluck('id', 'nombre');
 
@@ -58,9 +60,9 @@ class DemoSeeder extends Seeder
                 ['Diego Alvarado', null, '3345-1029'],
             ])->map(fn ($c, $i) => Cliente::create([
                 'nombre' => $c[0], 'email' => $c[1], 'telefono' => $c[2],
-                // Los clientes se fueron registrando a lo largo del semestre.
-                'created_at' => $hoy->copy()->subDays(190 - $i * 14),
-                'updated_at' => $hoy->copy()->subDays(190 - $i * 14),
+                // Los clientes se fueron registrando poco a poco desde 2025.
+                'created_at' => $desde->copy()->addDays(3 + $i * 38),
+                'updated_at' => $desde->copy()->addDays(3 + $i * 38),
             ]));
 
             // ---- Materias primas (stock final, costo por unidad en Q) ----
@@ -103,10 +105,10 @@ class DemoSeeder extends Seeder
                 return $p;
             });
 
-            // ---- Compras de materia prima: una o dos por mes y materia, últimos 6 meses ----
+            // ---- Compras de materia prima: una por mes y materia, desde enero del año anterior ----
             $proveedores = ['Cooperativa Cacao Maya', 'Distribuidora La Pradera', 'Importadora Gourmet GT', 'Finca El Quetzal'];
             foreach ($mps->values() as $i => $mp) {
-                for ($mes = 6; $mes >= 0; $mes--) {
+                for ($mes = $mesesAtras; $mes >= 0; $mes--) {
                     $dia = $mes === 0 ? 1 + ($i % 2) : min(3 + $i * 2, 27);
                     $fecha = $hoy->copy()->subMonths($mes)->day($dia);
                     if ($fecha->gt($hoy)) continue;
@@ -132,11 +134,12 @@ class DemoSeeder extends Seeder
             ]);
 
             // ---- Ventas: ~1-2 por día laborable, más en diciembre y días previos ----
-            $inicio = $hoy->copy()->subDays(180);
-            for ($dia = $inicio->copy(); $dia->lte($hoy); $dia->addDay()) {
-                $maximo = $dia->isWeekend() ? 2 : 2;
+            for ($dia = $desde->copy(); $dia->lte($hoy); $dia->addDay()) {
                 $temporada = $dia->month === 12 || ($dia->month === 11 && $dia->day > 20) ? 2 : 1;
-                $n = mt_rand(0, $maximo) * $temporada;
+                // El negocio fue creciendo: el año anterior vendía menos días y con menos pedidos.
+                $n = $dia->year < $hoy->year
+                    ? (mt_rand(1, 100) <= 55 ? mt_rand(1, 2) : 0) * $temporada
+                    : mt_rand(0, 2) * $temporada;
                 for ($k = 0; $k < $n; $k++) {
                     $this->crearVenta($dia->copy(), $hoy, $clientes, $productos, $usuarios, $estados);
                 }
@@ -167,7 +170,7 @@ class DemoSeeder extends Seeder
         $venta = Venta::create([
             'fecha' => $fecha->toDateString(),
             'total' => 0,
-            'cliente_id' => $clientes->random()->id,
+            'cliente_id' => $clientes->filter(fn ($c) => $c->created_at->lte($fecha))->whenEmpty(fn () => $clientes->take(1))->random()->id,
             'usuario_id' => $usuarios[mt_rand(0, 1)],
             'created_at' => $hora, 'updated_at' => $hora,
         ]);
