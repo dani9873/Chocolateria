@@ -14,7 +14,10 @@ import { useTabla } from '@/utils/useTabla';
  *
  * columnas: [{ clave, etiqueta, texto?: (fila) => string, badge?: (fila) => { texto, clase }, clase?: (fila) => string, orden?: (fila) => valor }]
  * campos:   [{ clave, etiqueta, tipo, opciones?: [{ valor, etiqueta }], requerido?, completo?, paso?, min?, max?, ayuda?, placeholder?, soloAlCrear? }]
- * filtros:  [{ etiqueta, opciones: [{ valor, etiqueta }], prueba: (fila, valor) => boolean }]
+ * filtros:  [{ etiqueta, opciones: [{ valor, etiqueta }], prueba: (fila, valor) => boolean }]  (en modo servidor: { clave } en lugar de prueba)
+ *
+ * Modo servidor: pasa `listado` (useListadoServidor) y `filas` = la página actual; la búsqueda, los filtros, el orden
+ * y la paginación los resuelve el servidor y `hojas` debe traer las filas con listado.todasLasFilas().
  */
 const props = defineProps({
     filas: { type: Array, default: () => [] },
@@ -32,6 +35,7 @@ const props = defineProps({
     ordenInicial: { type: Object, default: () => ({ orden: 'id', direccion: 'desc' }) },
     vacio: { type: String, default: 'Aún no hay registros.' },
     anchoModal: { type: String, default: '2xl' },
+    listado: { type: Object, default: null },
 });
 
 const input = 'mt-1 block w-full border-gray-300 focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50 rounded-md shadow-sm';
@@ -52,8 +56,20 @@ const filtradas = computed(() => {
 });
 
 const columnasOrden = Object.fromEntries(props.columnas.filter((c) => c.orden).map((c) => [c.clave, c.orden]));
-const tabla = useTabla(filtradas, { orden: props.ordenInicial.orden, direccion: props.ordenInicial.direccion, columnas: columnasOrden });
+const tabla = props.listado
+    ? props.listado.tabla
+    : useTabla(filtradas, { orden: props.ordenInicial.orden, direccion: props.ordenInicial.direccion, columnas: columnasOrden });
 watch([search, valoresFiltro], tabla.reiniciarPagina, { deep: true });
+
+// En modo servidor el texto y los filtros viven en listado.f; en modo cliente, en refs locales.
+const busqueda = computed({
+    get: () => (props.listado ? props.listado.f.search : search.value),
+    set: (v) => { if (props.listado) props.listado.f.search = v; else search.value = v; },
+});
+const filtroGet = (i, flt) => (props.listado ? props.listado.f[flt.clave] : valoresFiltro.value[i]);
+const filtroSet = (i, flt, v) => { if (props.listado) props.listado.f[flt.clave] = v; else valoresFiltro.value[i] = v; };
+const totalRegistros = computed(() => (props.listado ? props.listado.registros.value : filtradas.value.length));
+const hayFiltros = computed(() => (props.listado ? props.listado.filtrosActivos.value : props.filas.length > 0));
 
 const abrir = (fila = null) => {
     form.clearErrors();
@@ -96,12 +112,12 @@ defineExpose({ abrir, tabla, filtradas });
 
                 <div class="mb-4 flex justify-between gap-2 flex-wrap">
                     <button type="button" :class="boton" @click="abrir()">Agregar {{ singular }}</button>
-                    <ExportarMenu v-if="hojas" :hojas="hojas" :archivo="archivo" :disabled="!filtradas.length" />
+                    <ExportarMenu v-if="hojas" :hojas="hojas" :archivo="archivo" :disabled="!totalRegistros" />
                 </div>
 
                 <div class="mb-4 grid grid-cols-1 md:grid-cols-4 gap-3">
-                    <input v-if="buscar" v-model="search" type="text" :placeholder="buscarPlaceholder" :class="input" class="!mt-0 md:col-span-2" />
-                    <select v-for="(flt, i) in filtros" :key="i" v-model="valoresFiltro[i]" :class="input" class="!mt-0">
+                    <input v-if="buscar || listado" v-model="busqueda" type="text" :placeholder="buscarPlaceholder" :class="input" class="!mt-0 md:col-span-2" />
+                    <select v-for="(flt, i) in filtros" :key="i" :value="filtroGet(i, flt)" @change="filtroSet(i, flt, $event.target.value)" :class="input" class="!mt-0">
                         <option value="">{{ flt.etiqueta }}</option>
                         <option v-for="o in flt.opciones" :key="o.valor" :value="o.valor">{{ o.etiqueta }}</option>
                     </select>
@@ -122,7 +138,7 @@ defineExpose({ abrir, tabla, filtradas });
                         <tbody class="text-gray-600 text-sm font-light">
                             <tr v-if="!tabla.paginadas.value.length">
                                 <td :colspan="columnas.length + 1" class="py-8 text-center text-gray-500">
-                                    {{ filas.length ? 'Ningún registro coincide con los filtros.' : vacio }}
+                                    {{ hayFiltros ? 'Ningún registro coincide con los filtros.' : vacio }}
                                 </td>
                             </tr>
                             <tr v-for="fila in tabla.paginadas.value" :key="fila.id" class="border-b border-gray-200 hover:bg-gray-100">
@@ -150,7 +166,7 @@ defineExpose({ abrir, tabla, filtradas });
                     </table>
                 </div>
 
-                <Paginacion :pagina="tabla.currentPage.value" :total="tabla.totalPages.value" :registros="filtradas.length" @cambiar="tabla.irAPagina" />
+                <Paginacion :pagina="tabla.currentPage.value" :total="tabla.totalPages.value" :registros="totalRegistros" @cambiar="tabla.irAPagina" />
                 <slot name="abajo" />
             </div>
         </div>

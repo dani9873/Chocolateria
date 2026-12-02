@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Compra;
 use App\Models\MateriaPrima;
 use App\Models\User;
+use App\Support\Consulta;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -14,12 +15,11 @@ class CompraController extends Controller
 {
     private const CATEGORIAS_BASE = ['Materia prima', 'Empaque', 'Inventario', 'Insumos', 'Otros'];
 
-    public function index()
+    private const ORDENABLES = ['fecha', 'tipoTransaccion', 'materia', 'cantidad', 'monto', 'categoria', 'proveedor', 'usuario'];
+
+    public function index(Request $request)
     {
-        $compras = Compra::with(['usuario:id,name', 'materiaPrima:id,nombre,unidadMedida', 'proveedor:id,nombre'])
-            ->orderByDesc('fecha')
-            ->orderByDesc('id')
-            ->get();
+        $consulta = $this->consulta($request);
 
         $categorias = collect(self::CATEGORIAS_BASE)
             ->merge(Compra::distinct()->pluck('categoria'))
@@ -28,12 +28,80 @@ class CompraController extends Controller
             ->values();
 
         return Inertia::render('Modules/Compras', [
-            'compras' => $compras,
+            'compras' => $this->consultar($consulta)->paginate(Consulta::POR_PAGINA)->withQueryString(),
+            'consulta' => $consulta,
+            'resumen' => $this->resumen($consulta),
             'materiasPrimas' => MateriaPrima::orderBy('nombre')->get(['id', 'nombre', 'unidadMedida', 'costoUnitario', 'cantidadDisponible']),
             'usuarios' => User::orderBy('name')->get(['id', 'name']),
             'proveedores' => \App\Models\Proveedor::where('activo', true)->orderBy('nombre')->get(['id', 'nombre']),
             'categorias' => $categorias,
         ]);
+    }
+
+    public function exportar(Request $request)
+    {
+        return response()->json($this->consultar($this->consulta($request))->limit(Consulta::LIMITE_EXPORTAR)->get());
+    }
+
+    private function consulta(Request $request): array
+    {
+        return [
+            'search' => Consulta::texto($request, 'search'),
+            'usuario_id' => Consulta::id($request, 'usuario_id'),
+            'categoria' => Consulta::texto($request, 'categoria'),
+            'tipoTransaccion' => Consulta::opcion($request, 'tipoTransaccion', ['compra', 'ajuste']),
+            'desde' => Consulta::fecha($request, 'desde'),
+            'hasta' => Consulta::fecha($request, 'hasta'),
+            'orden' => Consulta::orden($request, self::ORDENABLES, 'fecha'),
+            'dir' => Consulta::direccion($request),
+            'page' => max(1, (int) $request->input('page', 1)),
+        ];
+    }
+
+    private function filtrar($q, array $c)
+    {
+        return $q
+            ->when($c['search'] !== '', function ($q) use ($c) {
+                $like = Consulta::like($c['search']);
+                $q->where(fn ($w) => $w->where('descripcion', 'like', $like)
+                    ->orWhereHas('materiaPrima', fn ($x) => $x->where('nombre', 'like', $like))
+                    ->orWhereHas('usuario', fn ($x) => $x->where('name', 'like', $like))
+                    ->orWhereHas('proveedor', fn ($x) => $x->where('nombre', 'like', $like)));
+            })
+            ->when($c['usuario_id'] !== '', fn ($q) => $q->where('usuario_id', $c['usuario_id']))
+            ->when($c['categoria'] !== '', fn ($q) => $q->where('categoria', $c['categoria']))
+            ->when($c['tipoTransaccion'] !== '', fn ($q) => $q->where('tipoTransaccion', $c['tipoTransaccion']))
+            ->when($c['desde'] !== '', fn ($q) => $q->where('fecha', '>=', $c['desde']))
+            ->when($c['hasta'] !== '', fn ($q) => $q->where('fecha', '<=', $c['hasta']));
+    }
+
+    private function consultar(array $c)
+    {
+        $q = $this->filtrar(Compra::with(['usuario:id,name', 'materiaPrima:id,nombre,unidadMedida', 'proveedor:id,nombre']), $c);
+        $dir = $c['dir'];
+
+        match ($c['orden']) {
+            'materia' => $q->orderByRaw("(SELECT nombre FROM materia_primas WHERE materia_primas.id = compras.materia_prima_id) {$dir}"),
+            'proveedor' => $q->orderByRaw("(SELECT nombre FROM proveedores WHERE proveedores.id = compras.proveedor_id) IS NULL")
+                ->orderByRaw("(SELECT nombre FROM proveedores WHERE proveedores.id = compras.proveedor_id) {$dir}"),
+            'usuario' => $q->orderByRaw("(SELECT name FROM users WHERE users.id = compras.usuario_id) {$dir}"),
+            default => $q->orderBy($c['orden'], $dir),
+        };
+
+        return $q->orderByDesc('fecha')->orderByDesc('id');
+    }
+
+    /** Total en compras (sin ajustes) y compras por mes, sobre lo filtrado. */
+    private function resumen(array $c): array
+    {
+        $compras = $this->filtrar(Compra::query(), $c)->where('tipoTransaccion', 'compra');
+
+        return [
+            'total' => round((float) (clone $compras)->sum('monto'), 2),
+            'porMes' => (clone $compras)->selectRaw("DATE_FORMAT(fecha, '%Y-%m') AS periodo, SUM(monto) AS total")
+                ->groupBy('periodo')->orderBy('periodo')->get()
+                ->map(fn ($r) => ['periodo' => $r->periodo, 'total' => round((float) $r->total, 2)]),
+        ];
     }
 
     public function store(Request $request)
@@ -45,7 +113,7 @@ class CompraController extends Controller
             Compra::create($validated);
         });
 
-        return redirect()->route('compras.index')->with('success', 'Compra registrada exitosamente.');
+        return back(302, [], route('compras.index'))->with('success', 'Compra registrada exitosamente.');
     }
 
     public function update(Request $request, Compra $compra)
@@ -59,7 +127,7 @@ class CompraController extends Controller
             $compra->update($validated);
         });
 
-        return redirect()->route('compras.index')->with('success', 'Compra actualizada exitosamente.');
+        return back(302, [], route('compras.index'))->with('success', 'Compra actualizada exitosamente.');
     }
 
     public function destroy(Compra $compra)
@@ -70,13 +138,13 @@ class CompraController extends Controller
                 $compra->delete();
             });
         } catch (ValidationException $e) {
-            return redirect()->route('compras.index')->with(
+            return back(302, [], route('compras.index'))->with(
                 'error',
                 'No se puede eliminar: ' . collect($e->errors())->flatten()->first()
             );
         }
 
-        return redirect()->route('compras.index')->with('success', 'Compra eliminada y su cantidad descontada del inventario.');
+        return back(302, [], route('compras.index'))->with('success', 'Compra eliminada y su cantidad descontada del inventario.');
     }
 
     private function validar(Request $request): array

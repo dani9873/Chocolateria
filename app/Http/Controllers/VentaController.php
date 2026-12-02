@@ -9,6 +9,7 @@ use App\Models\Pago;
 use App\Models\Producto;
 use App\Models\EstadoVenta;
 use App\Support\CalculoVenta;
+use App\Support\Consulta;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -23,18 +24,23 @@ class VentaController extends Controller
         'usuario:id,name', 'pagos.usuario:id,name', 'cupon:id,codigo',
     ];
 
-    public function index()
+    /** Saldo de una venta en SQL: total menos lo abonado. */
+    private const PAGADO_SQL = '(SELECT COALESCE(SUM(pagos.monto), 0) FROM pagos WHERE pagos.venta_id = ventas.id)';
+    private const ORDENABLES = ['fecha', 'tipo', 'cliente', 'total', 'pago', 'estado'];
+
+    public function index(Request $request)
     {
-        $ventas = Venta::with(self::RELACIONES)
-            ->orderByDesc('fecha')
-            ->orderByDesc('id')
-            ->get();
+        $consulta = $this->consulta($request);
+
+        $ventas = $this->consultar($consulta)->paginate(Consulta::POR_PAGINA)->withQueryString();
 
         $cupones = Cupon::where('activo', true)->orderBy('codigo')->get()
             ->map(fn (Cupon $c) => $c->toArray() + ['usos' => $c->usos()]);
 
         return Inertia::render('Modules/Ventas', [
             'ventas' => $ventas,
+            'consulta' => $consulta,
+            'resumen' => $this->resumen($consulta),
             'clientes' => Cliente::orderBy('nombre')->get(['id', 'nombre', 'tipo_cliente', 'descuento_habitual', 'dias_credito']),
             'productos' => Producto::orderBy('nombre')->get(['id', 'nombre', 'precio', 'cantidadDisponible']),
             'estados' => EstadoVenta::orderBy('id')->get(['id', 'nombre']),
@@ -43,6 +49,113 @@ class VentaController extends Controller
             'metodosPago' => Pago::METODOS,
             'ventasPorMes' => $this->ventasUltimos12Meses(),
         ]);
+    }
+
+    /** Todas las filas que cumplen los filtros (sin paginar) para exportar a Excel o PDF. */
+    public function exportar(Request $request)
+    {
+        return response()->json(
+            $this->consultar($this->consulta($request))->limit(Consulta::LIMITE_EXPORTAR)->get()
+        );
+    }
+
+    /** Parámetros saneados del listado: búsqueda, filtros, orden y página. */
+    private function consulta(Request $request): array
+    {
+        return [
+            'search' => Consulta::texto($request, 'search'),
+            'cliente_id' => Consulta::id($request, 'cliente_id'),
+            'estado_id' => Consulta::id($request, 'estado_id'),
+            'tipo' => Consulta::opcion($request, 'tipo', Venta::TIPOS),
+            'pago' => Consulta::opcion($request, 'pago', ['Pagada', 'Parcial', 'Sin pagar', 'Vencida']),
+            'desde' => Consulta::fecha($request, 'desde'),
+            'hasta' => Consulta::fecha($request, 'hasta'),
+            'orden' => Consulta::orden($request, self::ORDENABLES, 'fecha'),
+            'dir' => Consulta::direccion($request),
+            'page' => max(1, (int) $request->input('page', 1)),
+        ];
+    }
+
+    private function consultar(array $c)
+    {
+        $consulta = Venta::with(self::RELACIONES);
+        $this->filtrar($consulta, $c);
+
+        $dir = $c['dir'];
+        match ($c['orden']) {
+            'fecha' => $consulta->orderBy('ventas.fecha', $dir),
+            'tipo' => $consulta->orderBy('ventas.tipo', $dir),
+            'total' => $consulta->orderBy('ventas.total', $dir),
+            'cliente' => $consulta->orderByRaw("(SELECT nombre FROM clientes WHERE clientes.id = ventas.cliente_id) {$dir}"),
+            'pago' => $consulta->orderByRaw('(ventas.total - ' . self::PAGADO_SQL . ") {$dir}"),
+            'estado' => $consulta->orderByRaw(
+                "(SELECT e.nombre FROM estados_ventas e JOIN estado_venta_venta ev ON ev.estado_venta_id = e.id WHERE ev.idventa = ventas.id LIMIT 1) {$dir}"
+            ),
+        };
+
+        return $consulta->orderByDesc('ventas.fecha')->orderByDesc('ventas.id');
+    }
+
+    private function filtrar($consulta, array $c): void
+    {
+        $consulta
+            ->when($c['search'] !== '', function ($q) use ($c) {
+                $like = Consulta::like($c['search']);
+                $q->where(fn ($w) => $w
+                    ->whereHas('cliente', fn ($x) => $x->where('nombre', 'like', $like))
+                    ->orWhereHas('productos', fn ($x) => $x->where('productos.nombre', 'like', $like)));
+            })
+            ->when($c['cliente_id'] !== '', fn ($q) => $q->where('ventas.cliente_id', $c['cliente_id']))
+            ->when($c['estado_id'] !== '', fn ($q) => $q->whereHas('estados', fn ($x) => $x->where('estados_ventas.id', $c['estado_id'])))
+            ->when($c['tipo'] !== '', fn ($q) => $q->where('ventas.tipo', $c['tipo']))
+            ->when($c['desde'] !== '', fn ($q) => $q->where('ventas.fecha', '>=', $c['desde']))
+            ->when($c['hasta'] !== '', fn ($q) => $q->where('ventas.fecha', '<=', $c['hasta']))
+            ->when($c['pago'] !== '', fn ($q) => $this->filtrarPago($q, $c['pago']));
+    }
+
+    /** Mismas reglas que el estado de pago de la pantalla: solo ventas válidas (sin cotizaciones ni anuladas). */
+    private function filtrarPago($consulta, string $pago): void
+    {
+        $saldo = '(ventas.total - ' . self::PAGADO_SQL . ')';
+        $hoy = Carbon::today()->toDateString();
+        $consulta->validas();
+
+        match ($pago) {
+            'Pagada' => $consulta->whereRaw("{$saldo} <= 0.004"),
+            'Vencida' => $consulta->whereRaw("{$saldo} > 0.004")->where('ventas.fecha_vencimiento', '<', $hoy),
+            'Parcial' => $consulta->whereRaw("{$saldo} > 0.004")->whereRaw(self::PAGADO_SQL . ' > 0')
+                ->where(fn ($w) => $w->whereNull('ventas.fecha_vencimiento')->orWhere('ventas.fecha_vencimiento', '>=', $hoy)),
+            'Sin pagar' => $consulta->whereRaw("{$saldo} > 0.004")->whereRaw(self::PAGADO_SQL . ' = 0')
+                ->where(fn ($w) => $w->whereNull('ventas.fecha_vencimiento')->orWhere('ventas.fecha_vencimiento', '>=', $hoy)),
+        };
+    }
+
+    /** Cartera y totales: la cartera mira todas las ventas; el total, solo lo filtrado. */
+    private function resumen(array $c): array
+    {
+        $hoy = Carbon::today()->toDateString();
+
+        // Una sola pasada uniendo pagos y anuladas (con 30,000 ventas es ~10 veces más rápido que subconsultas por fila).
+        $saldoSql = 'v.total - COALESCE(p.s, 0)';
+        $cartera = DB::table('ventas AS v')
+            ->leftJoinSub(Venta::subconsultaPagos(), 'p', 'p.venta_id', '=', 'v.id')
+            ->leftJoinSub(Venta::subconsultaAnuladas(), 'a', 'a.idventa', '=', 'v.id')
+            ->where('v.tipo', '!=', 'cotizacion')->whereNull('a.idventa')->whereRaw("{$saldoSql} > 0.004")
+            ->selectRaw("COUNT(*) AS cantidad, COALESCE(SUM({$saldoSql}), 0) AS por_cobrar, "
+                . "COALESCE(SUM(CASE WHEN v.fecha_vencimiento < ? THEN {$saldoSql} ELSE 0 END), 0) AS vencido", [$hoy])
+            ->first();
+
+        $filtradas = Venta::query();
+        $this->filtrar($filtradas, $c);
+
+        return [
+            'porCobrar' => round((float) $cartera->por_cobrar, 2),
+            'cantidad' => (int) $cartera->cantidad,
+            'vencido' => round((float) $cartera->vencido, 2),
+            'cotizaciones' => Venta::where('tipo', 'cotizacion')->where(fn ($q) => $q->whereNull('valida_hasta')->orWhere('valida_hasta', '>=', $hoy))->count(),
+            'encargos' => Venta::validas()->where('tipo', 'encargo')->whereNotNull('fecha_entrega')->where('fecha_entrega', '>=', $hoy)->count(),
+            'totalFiltrado' => round((float) $filtradas->validas()->sum('ventas.total'), 2),
+        ];
     }
 
     public function store(Request $request)
@@ -64,7 +177,7 @@ class VentaController extends Controller
             $this->registrarPagoInicial($venta, $datos);
         });
 
-        return redirect()->route('ventas.index')->with('success', $this->mensaje($datos['tipo'], 'creada'));
+        return back(302, [], route('ventas.index'))->with('success', $this->mensaje($datos['tipo'], 'creada'));
     }
 
     public function update(Request $request, Venta $venta)
@@ -91,7 +204,7 @@ class VentaController extends Controller
             $this->sincronizarPagos($venta->refresh(), $datos);
         });
 
-        return redirect()->route('ventas.index')->with('success', $this->mensaje($datos['tipo'], 'actualizada'));
+        return back(302, [], route('ventas.index'))->with('success', $this->mensaje($datos['tipo'], 'actualizada'));
     }
 
     public function updateEstado(Request $request, $id)
@@ -154,7 +267,7 @@ class VentaController extends Controller
             $venta->estados()->sync([EstadoVenta::where('nombre', 'Pendiente')->value('id')]);
         });
 
-        return redirect()->route('ventas.index')->with('success', 'Cotización convertida. Registra el pago o abono cuando el cliente lo realice.');
+        return back(302, [], route('ventas.index'))->with('success', 'Cotización convertida. Registra el pago o abono cuando el cliente lo realice.');
     }
 
     public function storePago(Request $request, Venta $venta)
@@ -202,7 +315,7 @@ class VentaController extends Controller
             $venta->delete();
         });
 
-        return redirect()->route('ventas.index')->with('success', 'Registro eliminado y stock devuelto.');
+        return back(302, [], route('ventas.index'))->with('success', 'Registro eliminado y stock devuelto.');
     }
 
     private function mensaje(string $tipo, string $accion): string
@@ -468,9 +581,10 @@ class VentaController extends Controller
 
         $totales = Venta::validas()
             ->where('fecha', '>=', $inicio->toDateString())
-            ->get(['fecha', 'total'])
-            ->groupBy(fn ($v) => $v->fecha->format('Y-m'))
-            ->map(fn ($grupo) => round($grupo->sum('total'), 2));
+            ->selectRaw("DATE_FORMAT(fecha, '%Y-%m') AS periodo, SUM(total) AS total")
+            ->groupBy('periodo')
+            ->pluck('total', 'periodo')
+            ->map(fn ($total) => round((float) $total, 2));
 
         $serie = [];
         for ($mes = $inicio->copy(); $mes <= Carbon::now(); $mes->addMonth()) {

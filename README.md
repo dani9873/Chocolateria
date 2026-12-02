@@ -64,3 +64,13 @@ If you discover a security vulnerability within Laravel, please send an e-mail t
 ## License
 
 The Laravel framework is open-sourced software licensed under the [MIT license](https://opensource.org/licenses/MIT).
+
+## Pruebas automáticas
+
+```bash
+php artisan test
+```
+
+Las pruebas usan una base de datos MySQL **aparte** (`chocolateria_test`), que se crea sola con las credenciales del `.env`;
+nunca tocan la base de datos real. Cubren ventas (descuentos, cupones, abonos, cotizaciones, stock), inventario
+(producción, lotes, órdenes de compra, conteos), KPIs, reportes y los listados con búsqueda y paginación en el servidor.

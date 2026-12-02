@@ -8,13 +8,16 @@ import JetInputLabel from '@/Components/InputLabel.vue';
 import JetInputError from '@/Components/InputError.vue';
 import Paginacion from '@/Components/Paginacion.vue';
 import ExportarMenu from '@/Components/ExportarMenu.vue';
-import { useTabla } from '@/utils/useTabla';
+import { useListadoServidor } from '@/utils/useListadoServidor';
 import {
     aNumero, formatoMoneda, formatoFechaHora, fechaEnRango, TIPOS_CLIENTE, diasParaCumple, formatoCumple,
 } from '@/utils/formato';
 
 const props = defineProps({
-    clientes: { type: Array, default: () => [] },
+    clientes: { type: Object, default: () => ({ data: [], total: 0, current_page: 1, last_page: 1 }) },
+    consulta: { type: Object, default: () => ({}) },
+    cumpleaneros: { type: Array, default: () => [] },
+    saldoTotal: { type: Number, default: 0 },
 });
 
 const input = 'mt-1 block w-full border-gray-300 focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50 rounded-md shadow-sm';
@@ -22,11 +25,19 @@ const input = 'mt-1 block w-full border-gray-300 focus:border-indigo-300 focus:r
 const showModal = ref(false);
 const isViewMode = ref(false);
 const editingCliente = ref(null);
-const search = ref('');
-const filtroTipo = ref('');
-const soloConSaldo = ref(false);
-const fechaInicio = ref('');
-const fechaFin = ref('');
+
+// Búsqueda, filtros, orden y paginación se resuelven en el servidor.
+const listado = useListadoServidor({
+    ruta: 'clientes',
+    paginador: () => props.clientes,
+    consulta: () => props.consulta,
+    claves: ['tipo_cliente', 'solo_saldo', 'desde', 'hasta'],
+    only: ['clientes', 'cumpleaneros', 'saldoTotal'],
+    rutaExportar: 'clientes.exportar',
+    porDefecto: { orden: 'nombre', dir: 'asc' },
+});
+const f = listado.f;
+const tabla = listado.tabla;
 
 const columnas = [
     { clave: 'nombre', etiqueta: 'Nombre' },
@@ -58,36 +69,7 @@ const form = useForm({
     dias_credito: 0,
 });
 
-const filteredClientes = computed(() => {
-    const texto = search.value.trim().toLowerCase();
-    return props.clientes.filter((c) =>
-        (!texto ||
-            c.nombre?.toLowerCase().includes(texto) ||
-            c.email?.toLowerCase().includes(texto) ||
-            c.telefono?.toLowerCase().includes(texto) ||
-            c.preferencias?.toLowerCase().includes(texto)) &&
-        (!filtroTipo.value || c.tipo_cliente === filtroTipo.value) &&
-        (!soloConSaldo.value || aNumero(c.saldo_pendiente) > 0) &&
-        fechaEnRango(c.created_at, fechaInicio.value, fechaFin.value)
-    );
-});
-
-const tabla = useTabla(filteredClientes, {
-    orden: 'nombre',
-    columnas: { cumple: (c) => diasParaCumple(c.fecha_nacimiento) ?? 9999 },
-});
-watch([search, filtroTipo, soloConSaldo, fechaInicio, fechaFin], tabla.reiniciarPagina);
-
-// Cumpleaños en los próximos 30 días.
-const cumpleaneros = computed(() =>
-    props.clientes
-        .map((c) => ({ ...c, dias: diasParaCumple(c.fecha_nacimiento) }))
-        .filter((c) => c.dias !== null && c.dias <= 30)
-        .sort((a, b) => a.dias - b.dias)
-);
 const textoDias = (d) => (d === 0 ? 'hoy' : d === 1 ? 'mañana' : `en ${d} días`);
-
-const saldoTotal = computed(() => props.clientes.reduce((s, c) => s + aNumero(c.saldo_pendiente), 0));
 
 const openModal = (cliente = null, viewMode = false) => {
     isViewMode.value = viewMode;
@@ -139,7 +121,9 @@ const deleteCliente = (cliente) => {
     }
 };
 
-const hojasClientes = () => ([{
+const hojasClientes = async () => {
+    const todos = await listado.todasLasFilas();
+    return ([{
         nombre: 'Clientes',
         titulo: 'Chocolatería · Listado de clientes',
         columnas: [
@@ -156,7 +140,7 @@ const hojasClientes = () => ([{
             { clave: 'comprado', titulo: 'Total comprado', formato: 'moneda', ancho: 16, total: true },
             { clave: 'saldo', titulo: 'Saldo pendiente', formato: 'moneda', ancho: 16, total: true },
         ],
-        filas: tabla.ordenadas.value.map((c) => ({
+        filas: todos.map((c) => ({
             nombre: c.nombre,
             tipo: TIPOS_CLIENTE[c.tipo_cliente] ?? c.tipo_cliente,
             email: c.email ?? '',
@@ -171,6 +155,7 @@ const hojasClientes = () => ([{
             saldo: aNumero(c.saldo_pendiente),
         })),
     }]);
+};
 </script>
 
 <template>
@@ -196,25 +181,25 @@ const hojasClientes = () => ([{
                             class="inline-flex items-center px-4 py-2 bg-gray-800 border border-transparent rounded-md font-semibold text-xs text-white uppercase tracking-widest hover:bg-gray-700 active:bg-gray-900 focus:outline-none focus:border-gray-900 focus:ring focus:ring-gray-300 disabled:opacity-25 transition">
                             Agregar Cliente
                         </button>
-                        <ExportarMenu :hojas="hojasClientes" archivo="clientes" :disabled="!filteredClientes.length" />
+                        <ExportarMenu :hojas="hojasClientes" archivo="clientes" :disabled="!clientes.total" />
                     </div>
 
                     <div class="mb-4 grid grid-cols-1 md:grid-cols-5 gap-4 items-end">
-                        <input v-model="search" type="text" placeholder="Buscar nombre, email, teléfono o preferencia..."
+                        <input v-model="f.search" type="text" placeholder="Buscar nombre, email, teléfono o preferencia..."
                             :class="input" class="!mt-0 md:col-span-2" />
-                        <select v-model="filtroTipo" :class="input" class="!mt-0">
+                        <select v-model="f.tipo_cliente" :class="input" class="!mt-0">
                             <option value="">Todos los tipos</option>
                             <option v-for="(etiqueta, clave) in TIPOS_CLIENTE" :key="clave" :value="clave">{{ etiqueta }}</option>
                         </select>
                         <label class="text-sm text-gray-600">Creado desde
-                            <input v-model="fechaInicio" type="date" :class="input" />
+                            <input v-model="f.desde" type="date" :class="input" />
                         </label>
                         <label class="text-sm text-gray-600">Creado hasta
-                            <input v-model="fechaFin" type="date" :min="fechaInicio || undefined" :class="input" />
+                            <input v-model="f.hasta" type="date" :min="f.desde || undefined" :class="input" />
                         </label>
                     </div>
                     <label class="mb-4 flex items-center gap-2 text-sm text-gray-600">
-                        <input v-model="soloConSaldo" type="checkbox" class="rounded border-gray-300 text-indigo-600" />
+                        <input v-model="f.solo_saldo" type="checkbox" class="rounded border-gray-300 text-indigo-600" />
                         Solo clientes con saldo pendiente
                         <span v-if="saldoTotal > 0" class="text-red-700 font-semibold">(por cobrar: {{ formatoMoneda(saldoTotal) }})</span>
                     </label>
@@ -236,7 +221,7 @@ const hojasClientes = () => ([{
                             <tbody class="text-gray-600 text-sm font-light">
                                 <tr v-if="!tabla.paginadas.value.length">
                                     <td :colspan="columnas.length + 1" class="py-8 text-center text-gray-500">
-                                        {{ clientes.length ? 'Ningún cliente coincide con los filtros.' : 'Aún no hay clientes registrados. Usa "Agregar Cliente" para crear el primero.' }}
+                                        {{ listado.filtrosActivos.value ? 'Ningún cliente coincide con los filtros.' : 'Aún no hay clientes registrados. Usa "Agregar Cliente" para crear el primero.' }}
                                     </td>
                                 </tr>
                                 <tr v-for="cliente in tabla.paginadas.value" :key="cliente.id"
@@ -287,7 +272,7 @@ const hojasClientes = () => ([{
                     </div>
 
                     <Paginacion :pagina="tabla.currentPage.value" :total="tabla.totalPages.value"
-                        :registros="filteredClientes.length" @cambiar="tabla.irAPagina" />
+                        :registros="clientes.total" @cambiar="tabla.irAPagina" />
                 </div>
             </div>
         </div>

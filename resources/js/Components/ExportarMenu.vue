@@ -3,7 +3,7 @@ import { ref } from 'vue';
 import { descargarLibro, descargarPdf } from '@/utils/formato';
 
 /**
- * Botones "Excel" y "PDF" de un listado. `hojas` es una función que devuelve las hojas
+ * Botones "Excel" y "PDF" de un listado. `hojas` es una función (puede ser asíncrona) que devuelve las hojas
  * ({ nombre, titulo, columnas, filas }) con lo que se ve en pantalla (ya filtrado y ordenado).
  */
 const props = defineProps({
@@ -18,7 +18,7 @@ const trabajando = ref(false);
 const exportar = async (tipo) => {
     trabajando.value = true;
     try {
-        const hojas = props.hojas();
+        const hojas = await props.hojas(); // puede ser asíncrona (con paginación en el servidor trae todas las filas)
         if (tipo === 'excel') await descargarLibro(hojas, `${props.archivo}.xlsx`);
         else await descargarPdf(hojas, `${props.archivo}.pdf`);
     } finally {

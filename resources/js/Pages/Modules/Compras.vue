@@ -10,13 +10,15 @@ import Paginacion from '@/Components/Paginacion.vue';
 import ExportarMenu from '@/Components/ExportarMenu.vue';
 import { Bar } from 'vue-chartjs';
 import { Chart as ChartJS, Title, Tooltip, Legend, BarElement, LinearScale, CategoryScale } from 'chart.js';
-import { useTabla } from '@/utils/useTabla';
+import { useListadoServidor } from '@/utils/useListadoServidor';
 import { aNumero, formatoMoneda, formatoNumero, formatoFecha, formatoFechaHora, fechaEnRango, hoyISO } from '@/utils/formato';
 
 ChartJS.register(Title, Tooltip, Legend, BarElement, LinearScale, CategoryScale);
 
 const props = defineProps({
-  compras: { type: Array, default: () => [] },
+  compras: { type: Object, default: () => ({ data: [], total: 0, current_page: 1, last_page: 1 }) },
+  consulta: { type: Object, default: () => ({}) },
+  resumen: { type: Object, default: () => ({ total: 0, porMes: [] }) },
   materiasPrimas: { type: Array, default: () => [] },
   usuarios: { type: Array, default: () => [] },
   categorias: { type: Array, default: () => [] },
@@ -29,12 +31,18 @@ const usuarioActualId = computed(() => page.props.auth?.user?.id ?? '');
 const showModal = ref(false);
 const isViewMode = ref(false);
 const editingCompra = ref(null);
-const search = ref('');
-const selectedUsuario = ref('');
-const selectedCategoria = ref('');
-const selectedTipoTransaccion = ref('');
-const fechaInicio = ref('');
-const fechaFin = ref('');
+
+// Búsqueda, filtros, orden y paginación se resuelven en el servidor.
+const listado = useListadoServidor({
+  ruta: 'compras.index',
+  paginador: () => props.compras,
+  consulta: () => props.consulta,
+  claves: ['usuario_id', 'categoria', 'tipoTransaccion', 'desde', 'hasta'],
+  only: ['compras', 'resumen'],
+  rutaExportar: 'compras.exportar',
+});
+const f = listado.f;
+const tabla = listado.tabla;
 
 const columnas = [
   { clave: 'fecha', etiqueta: 'Fecha' },
@@ -61,33 +69,7 @@ const form = useForm({
   fecha_vencimiento: '',
 });
 
-const filteredCompras = computed(() => {
-  const texto = search.value.trim().toLowerCase();
-  return props.compras.filter((c) =>
-    (!texto ||
-      c.descripcion?.toLowerCase().includes(texto) ||
-      c.materia_prima?.nombre?.toLowerCase().includes(texto) ||
-      c.usuario?.name?.toLowerCase().includes(texto)) &&
-    (!selectedUsuario.value || c.usuario_id === selectedUsuario.value) &&
-    (!selectedCategoria.value || c.categoria === selectedCategoria.value) &&
-    (!selectedTipoTransaccion.value || c.tipoTransaccion === selectedTipoTransaccion.value) &&
-    fechaEnRango(c.fecha, fechaInicio.value, fechaFin.value)
-  );
-});
-
-const tabla = useTabla(filteredCompras, {
-  orden: 'fecha',
-  direccion: 'desc',
-  columnas: {
-    materia: (c) => c.materia_prima?.nombre,
-    usuario: (c) => c.usuario?.name,
-  },
-});
-watch([search, selectedUsuario, selectedCategoria, selectedTipoTransaccion, fechaInicio, fechaFin], tabla.reiniciarPagina);
-
-const totalCompras = computed(() =>
-  filteredCompras.value.filter((c) => c.tipoTransaccion === 'compra').reduce((s, c) => s + aNumero(c.monto), 0)
-);
+const totalCompras = computed(() => aNumero(props.resumen.total));
 
 const materiaSeleccionada = computed(() => props.materiasPrimas.find((mp) => mp.id === form.materia_prima_id));
 const montoSugerido = computed(() =>
@@ -143,7 +125,9 @@ const deleteCompra = (compra) => {
   }
 };
 
-const hojasCompras = () => ([{
+const hojasCompras = async () => {
+  const todas = await listado.todasLasFilas();
+  return ([{
     nombre: 'Compras',
     titulo: 'Chocolatería · Compras e inventario de materia prima',
     columnas: [
@@ -158,7 +142,7 @@ const hojasCompras = () => ([{
       { clave: 'descripcion', titulo: 'Descripción', ancho: 44 },
       { clave: 'usuario', titulo: 'Usuario', ancho: 20 },
     ],
-    filas: tabla.ordenadas.value.map((c) => ({
+    filas: todas.map((c) => ({
       fecha: formatoFecha(c.fecha),
       tipo: c.tipoTransaccion,
       materia: c.materia_prima?.nombre ?? '',
@@ -171,22 +155,15 @@ const hojasCompras = () => ([{
       usuario: c.usuario?.name ?? '',
     })),
   }]);
+};
 
 // Gráfico: solo compras reales (los ajustes no son gasto), agrupadas por año-mes en orden cronológico.
-const comprasPorMes = computed(() => {
-  const meses = {};
-  filteredCompras.value
-    .filter((c) => c.tipoTransaccion === 'compra')
-    .forEach((c) => {
-      const clave = String(c.fecha).slice(0, 7);
-      meses[clave] = (meses[clave] ?? 0) + aNumero(c.monto);
-    });
-  return Object.keys(meses).sort().map((clave) => {
-    const [a, m] = clave.split('-');
-    const etiqueta = new Date(Number(a), Number(m) - 1, 1).toLocaleDateString('es-GT', { month: 'short', year: 'numeric' });
-    return { etiqueta, total: meses[clave] };
-  });
-});
+const comprasPorMes = computed(() =>
+  (props.resumen.porMes ?? []).map((m) => {
+    const [a, mes] = m.periodo.split('-');
+    return { etiqueta: new Date(Number(a), Number(mes) - 1, 1).toLocaleDateString('es-GT', { month: 'short', year: 'numeric' }), total: aNumero(m.total) };
+  })
+);
 
 const chartData = computed(() => ({
   labels: comprasPorMes.value.map((m) => m.etiqueta),
@@ -226,30 +203,30 @@ const chartOptions = {
             <button type="button" @click="openModal()" class="inline-flex items-center px-4 py-2 bg-gray-800 border border-transparent rounded-md font-semibold text-xs text-white uppercase tracking-widest hover:bg-gray-700 active:bg-gray-900 focus:outline-none focus:border-gray-900 focus:ring focus:ring-gray-300 disabled:opacity-25 transition">
               Agregar Compra
             </button>
-            <ExportarMenu :hojas="hojasCompras" archivo="compras" :disabled="!filteredCompras.length" />
+            <ExportarMenu :hojas="hojasCompras" archivo="compras" :disabled="!compras.total" />
           </div>
 
           <div class="mb-4 grid grid-cols-1 md:grid-cols-3 gap-4">
-            <input v-model="search" type="text" placeholder="Buscar materia prima, descripción o usuario..." class="w-full border-gray-300 focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50 rounded-md shadow-sm" />
-            <select v-model="selectedUsuario" class="w-full border-gray-300 focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50 rounded-md shadow-sm">
+            <input v-model="f.search" type="text" placeholder="Buscar materia prima, descripción o usuario..." class="w-full border-gray-300 focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50 rounded-md shadow-sm" />
+            <select v-model="f.usuario_id" class="w-full border-gray-300 focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50 rounded-md shadow-sm">
               <option value="">Todos los usuarios</option>
               <option v-for="usuario in usuarios" :key="usuario.id" :value="usuario.id">
                 {{ usuario.name }}
               </option>
             </select>
-            <select v-model="selectedCategoria" class="w-full border-gray-300 focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50 rounded-md shadow-sm">
+            <select v-model="f.categoria" class="w-full border-gray-300 focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50 rounded-md shadow-sm">
               <option value="">Todas las categorías</option>
               <option v-for="categoria in categorias" :key="categoria" :value="categoria">
                 {{ categoria }}
               </option>
             </select>
-            <select v-model="selectedTipoTransaccion" class="w-full border-gray-300 focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50 rounded-md shadow-sm">
+            <select v-model="f.tipoTransaccion" class="w-full border-gray-300 focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50 rounded-md shadow-sm">
               <option value="">Compras y ajustes</option>
               <option value="compra">Solo compras</option>
               <option value="ajuste">Solo ajustes</option>
             </select>
-            <input v-model="fechaInicio" type="date" title="Desde" class="w-full border-gray-300 focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50 rounded-md shadow-sm" />
-            <input v-model="fechaFin" type="date" title="Hasta" :min="fechaInicio || undefined" class="w-full border-gray-300 focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50 rounded-md shadow-sm" />
+            <input v-model="f.desde" type="date" title="Desde" class="w-full border-gray-300 focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50 rounded-md shadow-sm" />
+            <input v-model="f.hasta" type="date" title="Hasta" :min="f.desde || undefined" class="w-full border-gray-300 focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50 rounded-md shadow-sm" />
           </div>
 
           <div class="overflow-x-auto">
@@ -313,7 +290,7 @@ const chartOptions = {
                   </td>
                 </tr>
               </tbody>
-              <tfoot v-if="filteredCompras.length">
+              <tfoot v-if="compras.total">
                 <tr class="text-sm text-gray-700">
                   <td colspan="4" class="py-3 px-6 text-right font-semibold">Total en compras (sin ajustes):</td>
                   <td class="py-3 px-6 font-bold">{{ formatoMoneda(totalCompras) }}</td>
@@ -324,7 +301,7 @@ const chartOptions = {
           </div>
 
           <Paginacion :pagina="tabla.currentPage.value" :total="tabla.totalPages.value"
-            :registros="filteredCompras.length" @cambiar="tabla.irAPagina" />
+            :registros="compras.total" @cambiar="tabla.irAPagina" />
 
           <div class="mt-8">
             <h3 class="text-lg font-semibold mb-4">Compras por mes</h3>

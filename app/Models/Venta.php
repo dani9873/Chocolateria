@@ -51,6 +51,21 @@ class Venta extends Model
             });
     }
 
+    /** Total abonado por venta, una sola vez (para unir en consultas grandes en lugar de una subconsulta por fila). */
+    public static function subconsultaPagos()
+    {
+        return \Illuminate\Support\Facades\DB::table('pagos')->selectRaw('venta_id, SUM(monto) AS s')->groupBy('venta_id');
+    }
+
+    /** Ids de ventas canceladas o reembolsadas. */
+    public static function subconsultaAnuladas()
+    {
+        return \Illuminate\Support\Facades\DB::table('estado_venta_venta AS ev')
+            ->join('estados_ventas AS e', 'e.id', '=', 'ev.estado_venta_id')
+            ->whereIn('e.nombre', self::ESTADOS_ANULADOS)
+            ->selectRaw('DISTINCT ev.idventa');
+    }
+
     public static function estadoEsAnulado($estadoId): bool
     {
         return EstadoVenta::whereKey($estadoId)->whereIn('nombre', self::ESTADOS_ANULADOS)->exists();

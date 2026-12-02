@@ -11,13 +11,15 @@ import Paginacion from '@/Components/Paginacion.vue';
 import ExportarMenu from '@/Components/ExportarMenu.vue';
 import { Line } from 'vue-chartjs';
 import { Chart as ChartJS, Title, Tooltip, Legend, LineElement, LinearScale, PointElement, CategoryScale, Filler } from 'chart.js';
-import { useTabla } from '@/utils/useTabla';
+import { useListadoServidor } from '@/utils/useListadoServidor';
 import { aNumero, formatoMoneda, formatoFecha, formatoFechaHora, fechaEnRango, hoyISO } from '@/utils/formato';
 
 ChartJS.register(Title, Tooltip, Legend, LineElement, LinearScale, PointElement, CategoryScale, Filler);
 
 const props = defineProps({
-    ventas: { type: Array, default: () => [] },
+    ventas: { type: Object, default: () => ({ data: [], total: 0, current_page: 1, last_page: 1 }) },
+    consulta: { type: Object, default: () => ({}) },
+    resumen: { type: Object, default: () => ({}) },
     clientes: { type: Array, default: () => [] },
     productos: { type: Array, default: () => [] },
     estados: { type: Array, default: () => [] },
@@ -40,13 +42,18 @@ const redondear = (n) => Math.round((aNumero(n) + Number.EPSILON) * 100) / 100;
 const showModal = ref(false);
 const editingVenta = ref(null);
 const detalleId = ref(null);
-const search = ref('');
-const selectedCliente = ref('');
-const selectedEstado = ref('');
-const selectedTipo = ref('');
-const selectedPago = ref('');
-const fechaInicio = ref('');
-const fechaFin = ref('');
+
+// Búsqueda, filtros, orden y paginación se resuelven en el servidor.
+const listado = useListadoServidor({
+    ruta: 'ventas.index',
+    paginador: () => props.ventas,
+    consulta: () => props.consulta,
+    claves: ['cliente_id', 'estado_id', 'tipo', 'pago', 'desde', 'hasta'],
+    only: ['ventas', 'resumen'],
+    rutaExportar: 'ventas.exportar',
+});
+const f = listado.f;
+const tabla = listado.tabla;
 
 const columnas = [
     { clave: 'fecha', etiqueta: 'Fecha' },
@@ -120,49 +127,9 @@ const form = useForm({
     notas: '',
 });
 
-// ---- Tabla y filtros ----
-const filteredVentas = computed(() => {
-    const texto = search.value.trim().toLowerCase();
-    return props.ventas.filter((v) =>
-        (!texto ||
-            v.cliente?.nombre?.toLowerCase().includes(texto) ||
-            v.productos?.some((p) => p.nombre.toLowerCase().includes(texto))) &&
-        (!selectedCliente.value || v.cliente_id === selectedCliente.value) &&
-        (!selectedEstado.value || estadoDe(v)?.id === selectedEstado.value) &&
-        (!selectedTipo.value || v.tipo === selectedTipo.value) &&
-        (!selectedPago.value || estadoPago(v) === selectedPago.value) &&
-        fechaEnRango(v.fecha, fechaInicio.value, fechaFin.value)
-    );
-});
-
-const tabla = useTabla(filteredVentas, {
-    orden: 'fecha',
-    direccion: 'desc',
-    porPagina: 10,
-    columnas: {
-        cliente: (v) => v.cliente?.nombre,
-        productos: resumenProductos,
-        estado: (v) => estadoDe(v)?.nombre,
-        pago: (v) => estadoPago(v),
-    },
-});
-watch([search, selectedCliente, selectedEstado, selectedTipo, selectedPago, fechaInicio, fechaFin], tabla.reiniciarPagina);
-
-const contables = (lista) => lista.filter((v) => !esAnulada(v) && !esCotizacion(v));
-const totalFiltrado = computed(() => contables(filteredVentas.value).reduce((s, v) => s + aNumero(v.total), 0));
-
-// Resumen de cartera sobre todas las ventas (no sobre el filtro).
-const cartera = computed(() => {
-    const conSaldo = contables(props.ventas).filter((v) => aNumero(v.saldo) > 0.004);
-    const hoy = hoyISO();
-    return {
-        porCobrar: conSaldo.reduce((s, v) => s + aNumero(v.saldo), 0),
-        cantidad: conSaldo.length,
-        vencido: conSaldo.filter((v) => v.fecha_vencimiento && v.fecha_vencimiento < hoy).reduce((s, v) => s + aNumero(v.saldo), 0),
-        cotizaciones: props.ventas.filter((v) => esCotizacion(v) && (!v.valida_hasta || v.valida_hasta >= hoy)).length,
-        encargos: props.ventas.filter((v) => v.tipo === 'encargo' && !esAnulada(v) && v.fecha_entrega && v.fecha_entrega >= hoy).length,
-    };
-});
+// ---- Resumen (calculado en el servidor) ----
+const cartera = computed(() => props.resumen);
+const totalFiltrado = computed(() => aNumero(props.resumen.totalFiltrado));
 
 // ---- Cálculo del formulario (mismo orden que el servidor) ----
 const productoPorId = (id) => props.productos.find((p) => p.id === id);
@@ -339,17 +306,17 @@ const cambiarEstado = async (venta, estadoId) => {
     cambiandoEstado.value = venta.id;
     try {
         await axios.put(route('ventas.updateEstado', venta.id), { estado: estadoId });
-        router.reload({ only: ['ventas', 'productos', 'ventasPorMes'], preserveScroll: true });
+        router.reload({ only: ['ventas', 'resumen', 'productos', 'ventasPorMes'], preserveScroll: true });
     } catch (error) {
         alert(error.response?.data?.error ?? 'No se pudo cambiar el estado de la venta.');
-        router.reload({ only: ['ventas'], preserveScroll: true });
+        router.reload({ only: ['ventas', 'resumen'], preserveScroll: true });
     } finally {
         cambiandoEstado.value = null;
     }
 };
 
 // ---- Detalle, abonos y conversión ----
-const detalle = computed(() => props.ventas.find((v) => v.id === detalleId.value) ?? null);
+const detalle = computed(() => props.ventas.data.find((v) => v.id === detalleId.value) ?? null);
 
 const pagoForm = useForm({ monto: 0, fecha: hoyISO(), metodo: 'efectivo', referencia: '' });
 
@@ -393,7 +360,9 @@ const descuentosVenta = (v) => aNumero(v.descuento_monto) + aNumero(v.descuento_
 const lineaDetalle = (p) => redondear(aNumero(p.pivot.precio_unitario ?? p.precio) * aNumero(p.pivot.cantidad) * (1 - aNumero(p.pivot.descuento_porcentaje) / 100));
 const descuentoLineas = (v) => redondear(v.productos.reduce((s, p) => s + aNumero(p.pivot.precio_unitario ?? p.precio) * aNumero(p.pivot.cantidad), 0) - aNumero(v.subtotal));
 
-const hojasVentas = () => ([{
+const hojasVentas = async () => {
+    const todas = await listado.todasLasFilas();
+    return ([{
         nombre: 'Ventas',
         titulo: 'Chocolatería · Registro de ventas, pedidos y cotizaciones',
         columnas: [
@@ -416,7 +385,7 @@ const hojasVentas = () => ([{
             { clave: 'estado', titulo: 'Estado', ancho: 14, alinear: 'center' },
             { clave: 'usuario', titulo: 'Registrada por', ancho: 20 },
         ],
-        filas: tabla.ordenadas.value.map((v) => ({
+        filas: todas.map((v) => ({
             fecha: formatoFecha(v.fecha),
             tipo: TIPOS[v.tipo],
             cliente: v.cliente?.nombre ?? '',
@@ -437,6 +406,7 @@ const hojasVentas = () => ([{
             usuario: v.usuario?.name ?? '',
         })),
     }]);
+};
 
 // ---- Gráfico ----
 const hayVentasEnGrafico = computed(() => props.ventasPorMes.some((m) => aNumero(m.total) > 0));
@@ -511,30 +481,30 @@ const chartOptions = {
                                 Cotización
                             </button>
                         </div>
-                        <ExportarMenu :hojas="hojasVentas" archivo="ventas" :disabled="!filteredVentas.length" />
+                        <ExportarMenu :hojas="hojasVentas" archivo="ventas" :disabled="!ventas.total" />
                     </div>
 
                     <div class="mb-4 grid grid-cols-1 md:grid-cols-4 lg:grid-cols-9 gap-3">
-                        <input v-model="search" type="text" placeholder="Buscar cliente o producto..." :class="input" class="!mt-0 lg:col-span-2" />
-                        <select v-model="selectedCliente" :class="input" class="!mt-0">
+                        <input v-model="f.search" type="text" placeholder="Buscar cliente o producto..." :class="input" class="!mt-0 lg:col-span-2" />
+                        <select v-model="f.cliente_id" :class="input" class="!mt-0">
                             <option value="">Todos los clientes</option>
                             <option v-for="cliente in clientes" :key="cliente.id" :value="cliente.id">{{ cliente.nombre }}</option>
                         </select>
-                        <select v-model="selectedTipo" :class="input" class="!mt-0">
+                        <select v-model="f.tipo" :class="input" class="!mt-0">
                             <option value="">Todos los tipos</option>
                             <option v-for="(etiqueta, clave) in TIPOS" :key="clave" :value="clave">{{ etiqueta }}</option>
                         </select>
-                        <select v-model="selectedEstado" :class="input" class="!mt-0">
+                        <select v-model="f.estado_id" :class="input" class="!mt-0">
                             <option value="">Todos los estados</option>
                             <option v-for="estado in estados" :key="estado.id" :value="estado.id">{{ estado.nombre }}</option>
                         </select>
-                        <select v-model="selectedPago" :class="input" class="!mt-0">
+                        <select v-model="f.pago" :class="input" class="!mt-0">
                             <option value="">Todos los pagos</option>
                             <option v-for="p in ['Pagada', 'Parcial', 'Sin pagar', 'Vencida']" :key="p" :value="p">{{ p }}</option>
                         </select>
                         <div class="flex gap-2 md:col-span-2">
-                            <input v-model="fechaInicio" type="date" title="Desde" :class="input" class="!mt-0" />
-                            <input v-model="fechaFin" type="date" title="Hasta" :min="fechaInicio || undefined" :class="input" class="!mt-0" />
+                            <input v-model="f.desde" type="date" title="Desde" :class="input" class="!mt-0" />
+                            <input v-model="f.hasta" type="date" title="Hasta" :min="f.desde || undefined" :class="input" class="!mt-0" />
                         </div>
                     </div>
 
@@ -542,7 +512,7 @@ const chartOptions = {
                         <table class="w-full">
                             <thead>
                                 <tr class="bg-gray-100 text-gray-600 uppercase text-sm leading-normal">
-                                    <th v-for="col in columnas" :key="col.clave" @click="tabla.changeSort(col.clave)"
+                                    <th v-for="col in columnas" :key="col.clave" @click="col.clave !== 'productos' && tabla.changeSort(col.clave)"
                                         class="py-3 px-4 text-left cursor-pointer select-none">
                                         {{ col.etiqueta }}
                                         <span v-if="tabla.sortColumn.value === col.clave">
@@ -555,7 +525,7 @@ const chartOptions = {
                             <tbody class="text-gray-600 text-sm font-light">
                                 <tr v-if="!tabla.paginadas.value.length">
                                     <td :colspan="columnas.length + 1" class="py-8 text-center text-gray-500">
-                                        <template v-if="ventas.length">Ningún registro coincide con los filtros.</template>
+                                        <template v-if="listado.filtrosActivos.value">Ningún registro coincide con los filtros.</template>
                                         <template v-else-if="!clientes.length || !productos.length">
                                             Para registrar ventas primero necesitas
                                             <Link v-if="!clientes.length" :href="route('clientes')" class="text-indigo-600 underline">clientes</Link>
@@ -573,7 +543,7 @@ const chartOptions = {
                                         <span class="px-2 py-1 rounded-full text-xs font-semibold" :class="colorTipo(venta.tipo)">{{ TIPOS[venta.tipo] }}</span>
                                     </td>
                                     <td class="py-3 px-4 text-left whitespace-nowrap">{{ venta.cliente?.nombre ?? 'N/A' }}</td>
-                                    <td class="py-3 px-4 text-left max-w-xs truncate" :title="resumenProductos(venta)">{{ resumenProductos(venta) || '—' }}</td>
+                                    <td class="py-3 px-4 text-left max-w-[13rem] truncate" :title="resumenProductos(venta)">{{ resumenProductos(venta) || '—' }}</td>
                                     <td class="py-3 px-4 text-left whitespace-nowrap" :class="{ 'line-through': esAnulada(venta) }">
                                         {{ formatoMoneda(venta.total) }}
                                         <span v-if="descuentosVenta(venta) > 0" class="ml-1 text-xs text-green-700" title="Incluye descuentos">(dto.)</span>
@@ -622,7 +592,7 @@ const chartOptions = {
                                     </td>
                                 </tr>
                             </tbody>
-                            <tfoot v-if="filteredVentas.length">
+                            <tfoot v-if="ventas.total">
                                 <tr class="text-sm text-gray-700">
                                     <td colspan="4" class="py-3 px-4 text-right font-semibold">Total (sin canceladas, reembolsadas ni cotizaciones):</td>
                                     <td class="py-3 px-4 font-bold">{{ formatoMoneda(totalFiltrado) }}</td>
@@ -633,7 +603,7 @@ const chartOptions = {
                     </div>
 
                     <Paginacion :pagina="tabla.currentPage.value" :total="tabla.totalPages.value"
-                        :registros="filteredVentas.length" @cambiar="tabla.irAPagina" />
+                        :registros="ventas.total" @cambiar="tabla.irAPagina" />
 
                     <div class="mt-8">
                         <h3 class="text-lg font-semibold mb-4">Ventas de los últimos 12 meses</h3>

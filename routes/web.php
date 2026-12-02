@@ -35,6 +35,7 @@ Route::middleware([
 
     Route::get('/api/kpi-data', [KPIController::class, 'getKPIData'])->name('api.kpi-data');
 
+    Route::get('/clientes/exportar', [ClienteController::class, 'exportar'])->name('clientes.exportar');
     Route::get('/clientes', [ClienteController::class, 'index'])->name('clientes');
     Route::post('/clientes', [ClienteController::class, 'store'])->name('clientes.store');
     Route::put('/clientes/{id}', [ClienteController::class, 'update'])->name('clientes.update');
@@ -55,11 +56,13 @@ Route::middleware([
     Route::delete('/materias-primas/{materiaPrima}/remove-product-relation/{producto}', [MateriaPrimaController::class, 'removeProductRelation'])->name('materiasPrimas.remove-product-relation');
     Route::post('/materias-primas/update-inventory', [MateriaPrimaController::class, 'updateInventory'])->name('materiasPrimas.update-inventory');
 
+    Route::get('/compras/exportar', [CompraController::class, 'exportar'])->name('compras.exportar');
     Route::get('/compras', [CompraController::class, 'index'])->name('compras.index');
     Route::post('/compras', [CompraController::class, 'store'])->name('compras.store');
     Route::put('/compras/{compra}', [CompraController::class, 'update'])->name('compras.update');
     Route::delete('/compras/{compra}', [CompraController::class, 'destroy'])->name('compras.destroy');
 
+    Route::get('/ventas/exportar', [VentaController::class, 'exportar'])->name('ventas.exportar');
     Route::get('/ventas', [VentaController::class, 'index'])->name('ventas.index');
     Route::post('/ventas', [VentaController::class, 'store'])->name('ventas.store');
     Route::put('/ventas/{venta}', [VentaController::class, 'update'])->name('ventas.update');
@@ -94,6 +97,7 @@ Route::middleware([
     Route::post('/conteos/{conteo}/aplicar', [ConteoController::class, 'aplicar'])->name('conteos.aplicar');
     Route::delete('/conteos/{conteo}', [ConteoController::class, 'destroy'])->name('conteos.destroy');
 
+    Route::get('/gastos/exportar', [GastoController::class, 'exportar'])->name('gastos.exportar');
     Route::get('/gastos', [GastoController::class, 'index'])->name('gastos.index');
     Route::post('/gastos', [GastoController::class, 'store'])->name('gastos.store');
     Route::put('/gastos/{gasto}', [GastoController::class, 'update'])->name('gastos.update');
