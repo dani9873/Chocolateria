@@ -25,7 +25,7 @@ class MateriaPrimaController extends Controller
 
     public function store(Request $request)
     {
-        $validated = $request->validate($this->rules());
+        $validated = $request->validate($this->rules(true));
         MateriaPrima::create($validated);
 
         return redirect()->route('materiasPrimas.index')->with('success', 'Materia prima creada exitosamente.');
@@ -33,7 +33,9 @@ class MateriaPrimaController extends Controller
 
     public function update(Request $request, $id)
     {
-        $validated = $request->validate($this->rules());
+        $validated = $request->validate($this->rules(false));
+        // Las existencias no se editan aquí: usa «Ajustar inventario» (queda registrado) o un conteo físico.
+        unset($validated['cantidadDisponible']);
         MateriaPrima::findOrFail($id)->update($validated);
 
         return redirect()->route('materiasPrimas.index')->with('success', 'Materia prima actualizada exitosamente.');
@@ -41,7 +43,21 @@ class MateriaPrimaController extends Controller
 
     public function destroy($id)
     {
-        $materiaPrima = MateriaPrima::withCount('compras')->findOrFail($id);
+        $materiaPrima = MateriaPrima::withCount(['compras', 'productos'])->findOrFail($id);
+
+        if ($materiaPrima->productos_count > 0) {
+            return redirect()->route('materiasPrimas.index')->with(
+                'error',
+                "No se puede eliminar {$materiaPrima->nombre}: forma parte de la receta de {$materiaPrima->productos_count} producto(s). Quítala de esas recetas primero."
+            );
+        }
+
+        if (\App\Models\OrdenCompraItem::where('materia_prima_id', $materiaPrima->id)->exists()) {
+            return redirect()->route('materiasPrimas.index')->with(
+                'error',
+                "No se puede eliminar {$materiaPrima->nombre}: aparece en órdenes de compra."
+            );
+        }
 
         // compras borra en cascada: se perdería el historial de gastos del dashboard.
         if ($materiaPrima->compras_count > 0) {
@@ -60,7 +76,7 @@ class MateriaPrimaController extends Controller
     {
         $validated = $request->validate([
             'materia_prima_id' => 'required|exists:materia_primas,id',
-            'cantidad' => 'required|numeric|gt:0',
+            'cantidad' => 'required|numeric|gt:0|max:99999999',
             'tipo' => 'required|in:incremento,decremento',
         ]);
 
@@ -148,14 +164,14 @@ class MateriaPrimaController extends Controller
         return redirect()->route('materiasPrimas.index')->with('success', 'Relación con producto eliminada.');
     }
 
-    private function rules(): array
+    private function rules(bool $creando): array
     {
         return [
             'nombre' => 'required|string|max:255',
-            'cantidadDisponible' => 'required|numeric|min:0',
+            'cantidadDisponible' => [$creando ? 'required' : 'nullable', 'numeric', 'min:0', 'max:99999999'],
             'unidadMedida' => 'required|string|max:50',
-            'costoUnitario' => 'required|numeric|min:0',
-            'stock_minimo' => 'required|numeric|min:0',
+            'costoUnitario' => 'required|numeric|min:0|max:99999999',
+            'stock_minimo' => 'required|numeric|min:0|max:99999999',
         ];
     }
 }

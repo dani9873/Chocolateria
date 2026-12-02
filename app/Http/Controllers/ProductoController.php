@@ -41,7 +41,15 @@ class ProductoController extends Controller
 
     public function destroy($id)
     {
-        $producto = Producto::withCount('ventas')->findOrFail($id);
+        $producto = Producto::withCount(['ventas', 'producciones'])->findOrFail($id);
+
+        // La producción y los lotes se borrarían en cascada: se perdería el historial de lotes y vencimientos.
+        if ($producto->producciones_count > 0) {
+            return redirect()->route('productos')->with(
+                'error',
+                "No se puede eliminar {$producto->nombre}: tiene {$producto->producciones_count} producción(es) registrada(s). Déjalo sin existencias en lugar de eliminarlo."
+            );
+        }
 
         // venta_producto borra en cascada: las ventas quedarían sin su detalle de productos.
         if ($producto->ventas_count > 0) {
@@ -89,11 +97,11 @@ class ProductoController extends Controller
             'sku' => ['nullable', 'string', 'max:40', Rule::unique('productos', 'sku')->ignore($producto?->id)],
             'codigo_barras' => 'nullable|string|max:40',
             'categoria' => 'required|string|max:255',
-            'precio' => 'required|numeric|min:0',
-            'costo_adicional' => 'nullable|numeric|min:0',
+            'precio' => 'required|numeric|min:0|max:99999999',
+            'costo_adicional' => 'nullable|numeric|min:0|max:99999999',
             'vida_util_dias' => 'nullable|integer|min:1|max:3650',
-            'stock_minimo' => 'required|integer|min:0',
-            'cantidadDisponible' => 'required|integer|min:0',
+            'stock_minimo' => 'required|integer|min:0|max:100000000',
+            'cantidadDisponible' => [$producto ? 'nullable' : 'required', 'integer', 'min:0', 'max:100000000'],
             'imagen' => 'nullable|image|mimes:jpg,jpeg,png,webp|max:2048',
         ], [
             'imagen.image' => 'El archivo debe ser una imagen (JPG, PNG o WEBP).',
@@ -102,6 +110,11 @@ class ProductoController extends Controller
         ]);
 
         $validated['costo_adicional'] = $validated['costo_adicional'] ?? 0;
+
+        // Las existencias solo se fijan al crear el producto; después cambian con producción, ventas, conteos físicos.
+        if ($producto) {
+            unset($validated['cantidadDisponible']);
+        }
         unset($validated['imagen']);
 
         if ($request->hasFile('imagen')) {

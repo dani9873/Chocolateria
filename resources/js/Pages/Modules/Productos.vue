@@ -388,7 +388,8 @@ const deleteRawMaterial = (productoId, materiaPrima) => {
                             <JetInputLabel for="cantidadDisponible" value="Cantidad disponible *" />
                             <input id="cantidadDisponible" v-model="form.cantidadDisponible" type="number" step="1" min="0"
                                 class="mt-1 block w-full border-gray-300 focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50 rounded-md shadow-sm"
-                                :disabled="isViewMode" required />
+                                :disabled="isViewMode || !!form.id" required />
+                            <p v-if="form.id" class="mt-1 text-xs text-gray-500">Para corregirlas usa Producción o un Conteo físico (queda registrado).</p>
                             <JetInputError :message="form.errors.cantidadDisponible" class="mt-2" />
                         </div>
                         <div>

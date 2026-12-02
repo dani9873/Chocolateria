@@ -9,6 +9,7 @@ use App\Models\Pago;
 use App\Models\Producto;
 use App\Models\EstadoVenta;
 use App\Support\CalculoVenta;
+use App\Rules\FechaRazonable;
 use App\Support\Consulta;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -153,7 +154,8 @@ class VentaController extends Controller
             'cantidad' => (int) $cartera->cantidad,
             'vencido' => round((float) $cartera->vencido, 2),
             'cotizaciones' => Venta::where('tipo', 'cotizacion')->where(fn ($q) => $q->whereNull('valida_hasta')->orWhere('valida_hasta', '>=', $hoy))->count(),
-            'encargos' => Venta::validas()->where('tipo', 'encargo')->whereNotNull('fecha_entrega')->where('fecha_entrega', '>=', $hoy)->count(),
+            'encargos' => Venta::validas()->where('tipo', 'encargo')->whereNotNull('fecha_entrega')->where('fecha_entrega', '>=', $hoy)
+                ->whereDoesntHave('estados', fn ($q) => $q->where('nombre', 'Completada'))->count(),
             'totalFiltrado' => round((float) $filtradas->validas()->sum('ventas.total'), 2),
         ];
     }
@@ -166,7 +168,9 @@ class VentaController extends Controller
         DB::transaction(function () use ($request, $datos, $lineas) {
             $calculo = $this->calcular($datos, $lineas);
 
-            $venta = Venta::create($this->camposVenta($datos, $calculo) + ['usuario_id' => auth()->id()]);
+            $campos = $this->camposVenta($datos, $calculo);
+            $campos['hora'] ??= now()->format('H:i'); // hora real de la venta (editable en el formulario)
+            $venta = Venta::create($campos + ['usuario_id' => auth()->id()]);
 
             if (! $venta->esCotizacion() && ! Venta::estadoEsAnulado($request->estado)) {
                 $this->descontarStock($lineas);
@@ -175,6 +179,7 @@ class VentaController extends Controller
             $this->guardarLineas($venta, $lineas);
             $this->sincronizarEstado($venta, $request->estado);
             $this->registrarPagoInicial($venta, $datos);
+            $this->sincronizarReembolso($venta);
         });
 
         return back(302, [], route('ventas.index'))->with('success', $this->mensaje($datos['tipo'], 'creada'));
@@ -184,6 +189,12 @@ class VentaController extends Controller
     {
         $datos = $this->validar($request);
         $lineas = $this->prepararLineas($request->productos);
+
+        if ($datos['tipo'] === 'cotizacion' && $venta->tipo !== 'cotizacion' && $venta->pagos()->exists()) {
+            throw ValidationException::withMessages([
+                'tipo' => 'No se puede convertir en cotización una venta con pagos registrados. Elimina primero los abonos desde el detalle de la venta.',
+            ]);
+        }
 
         DB::transaction(function () use ($request, $venta, $datos, $lineas) {
             // Si la venta tenía stock descontado, se devuelve antes de aplicar las nuevas líneas.
@@ -199,9 +210,14 @@ class VentaController extends Controller
 
             $venta->productos()->detach();
             $this->guardarLineas($venta, $lineas);
-            $venta->update($this->camposVenta($datos, $calculo));
+            $campos = $this->camposVenta($datos, $calculo);
+            if ($campos['hora'] === null) {
+                unset($campos['hora']); // sin hora en el formulario se conserva la que ya tenía
+            }
+            $venta->update($campos);
             $this->sincronizarEstado($venta, $request->estado);
             $this->sincronizarPagos($venta->refresh(), $datos);
+            $this->sincronizarReembolso($venta);
         });
 
         return back(302, [], route('ventas.index'))->with('success', $this->mensaje($datos['tipo'], 'actualizada'));
@@ -231,6 +247,7 @@ class VentaController extends Controller
                 }
 
                 $venta->estados()->sync([$request->estado]);
+                $this->sincronizarReembolso($venta);
             });
         } catch (ValidationException $e) {
             return response()->json(['error' => collect($e->errors())->flatten()->first()], 422);
@@ -247,10 +264,27 @@ class VentaController extends Controller
      */
     public function convertir(Request $request, Venta $venta)
     {
-        $request->validate(['tipo' => ['required', Rule::in(['venta', 'encargo'])]]);
+        $request->validate(['tipo' => ['required', Rule::in(['venta', 'encargo'])], 'forzar' => 'nullable|boolean']);
 
         if (! $venta->esCotizacion()) {
             return back()->with('error', 'Solo se pueden convertir cotizaciones.');
+        }
+
+        // Una cotización vencida solo se convierte si se confirma de forma explícita (los precios pueden haber cambiado).
+        if ($venta->valida_hasta && $venta->valida_hasta->lt(Carbon::today()) && ! $request->boolean('forzar')) {
+            throw ValidationException::withMessages([
+                'valida_hasta' => 'La cotización venció el ' . $venta->valida_hasta->format('d/m/Y') . '. Confirma que quieres convertirla con los precios guardados.',
+            ]);
+        }
+
+        // El cupón se vuelve a validar: pudo vencerse o agotarse después de cotizar.
+        if ($venta->cupon_id && ($cupon = $venta->cupon)) {
+            $motivo = $cupon->motivoInvalido(round($venta->subtotal - $venta->descuento_monto, 2), $venta->id);
+            if ($motivo) {
+                throw ValidationException::withMessages([
+                    'cupon' => "El cupón {$cupon->codigo} ya no es válido: {$motivo} Edita la cotización para quitarlo o cambiarlo.",
+                ]);
+            }
         }
 
         DB::transaction(function () use ($request, $venta) {
@@ -259,9 +293,19 @@ class VentaController extends Controller
 
             $this->descontarStock($lineas);
 
+            // El costo de lo vendido es el de hoy, no el de cuando se cotizó.
+            $catalogo = Producto::with('materiasPrimas')->whereIn('id', array_keys($lineas))->get()->keyBy('id');
+            foreach ($catalogo as $id => $producto) {
+                $venta->productos()->updateExistingPivot($id, [
+                    'costo_materia' => $this->costoMateria($producto),
+                    'costo_adicional' => (float) $producto->costo_adicional,
+                ]);
+            }
+
             $venta->update([
                 'tipo' => $request->tipo,
                 'fecha' => Carbon::today()->toDateString(),
+                'hora' => now()->format('H:i'),
                 'valida_hasta' => null,
             ]);
             $venta->estados()->sync([EstadoVenta::where('nombre', 'Pendiente')->value('id')]);
@@ -277,8 +321,8 @@ class VentaController extends Controller
         }
 
         $datos = $request->validate([
-            'monto' => 'required|numeric|min:0.01',
-            'fecha' => 'required|date',
+            'monto' => 'required|numeric|min:0.01|max:99999999',
+            'fecha' => ['required', 'date', FechaRazonable::hastaHoy()],
             'metodo' => ['required', Rule::in(Pago::METODOS)],
             'referencia' => 'nullable|string|max:100',
         ]);
@@ -298,6 +342,11 @@ class VentaController extends Controller
     public function destroyPago(Venta $venta, Pago $pago)
     {
         abort_unless($pago->venta_id === $venta->id, 404);
+
+        if ($pago->es_reembolso) {
+            return back()->with('error', 'El reembolso lo genera el estado «Reembolsada»; cambia el estado de la venta para deshacerlo.');
+        }
+
         $pago->delete();
 
         return back()->with('success', 'Abono eliminado.');
@@ -335,26 +384,27 @@ class VentaController extends Controller
 
         $datos = $request->validate([
             'tipo' => ['nullable', Rule::in(Venta::TIPOS)],
-            'fecha' => 'required|date',
+            'fecha' => ['required', 'date', FechaRazonable::hastaHoy()],
+            'hora' => 'nullable|date_format:H:i',
             'cliente_id' => 'required|exists:clientes,id',
             'productos' => 'required|array|min:1',
             'productos.*.id' => 'required|exists:productos,id',
-            'productos.*.cantidad' => 'required|integer|min:1',
-            'productos.*.precio_unitario' => 'nullable|numeric|min:0',
+            'productos.*.cantidad' => 'required|integer|min:1|max:100000',
+            'productos.*.precio_unitario' => 'nullable|numeric|min:0|max:9999999',
             'productos.*.descuento_porcentaje' => 'nullable|numeric|min:0|max:100',
             'estado' => [$esCotizacion ? 'nullable' : 'required', 'exists:estados_ventas,id'],
             'descuento_tipo' => ['nullable', Rule::in(['porcentaje', 'monto'])],
-            'descuento_valor' => ['nullable', 'numeric', 'min:0', $descuentoTipo === 'porcentaje' ? 'max:100' : 'max:99999999'],
+            'descuento_valor' => ['nullable', 'numeric', 'min:0', $descuentoTipo === 'porcentaje' ? 'max:100' : 'max:9999999'],
             'cupon' => 'nullable|string|max:40',
             'tipo_entrega' => ['required', Rule::in(Venta::TIPOS_ENTREGA)],
-            'costo_envio' => 'nullable|numeric|min:0|max:99999999',
+            'costo_envio' => 'nullable|numeric|min:0|max:9999999',
             'direccion_entrega' => [Rule::requiredIf($request->input('tipo_entrega') === 'domicilio'), 'nullable', 'string', 'max:500'],
-            'fecha_entrega' => [Rule::requiredIf($tipo === 'encargo'), 'nullable', 'date', 'after_or_equal:fecha'],
+            'fecha_entrega' => [Rule::requiredIf($tipo === 'encargo'), 'nullable', 'date', 'after_or_equal:fecha', FechaRazonable::hasta('+3 years')],
             'forma_pago' => ['required', Rule::in(['contado', 'credito'])],
             'metodo_pago' => ['nullable', Rule::in(Pago::METODOS)],
-            'abono_inicial' => 'nullable|numeric|min:0',
-            'fecha_vencimiento' => 'nullable|date|after_or_equal:fecha',
-            'valida_hasta' => 'nullable|date|after_or_equal:fecha',
+            'abono_inicial' => 'nullable|numeric|min:0|max:99999999',
+            'fecha_vencimiento' => ['nullable', 'date', 'after_or_equal:fecha', FechaRazonable::hasta('+5 years')],
+            'valida_hasta' => ['nullable', 'date', 'after_or_equal:fecha', FechaRazonable::hasta('+5 years')],
             'notas' => 'nullable|string|max:1000',
         ], [
             'productos.required' => 'Agrega al menos un producto.',
@@ -379,7 +429,7 @@ class VentaController extends Controller
      */
     private function prepararLineas(array $productos): array
     {
-        $precios = Producto::whereIn('id', collect($productos)->pluck('id'))->pluck('precio', 'id');
+        $catalogo = Producto::with('materiasPrimas')->whereIn('id', collect($productos)->pluck('id'))->get()->keyBy('id');
         $lineas = [];
 
         foreach ($productos as $p) {
@@ -390,12 +440,20 @@ class VentaController extends Controller
             }
             $lineas[$id] = [
                 'cantidad' => (int) $p['cantidad'],
-                'precio_unitario' => round((float) ($p['precio_unitario'] ?? $precios[$id]), 2),
+                'precio_unitario' => round((float) ($p['precio_unitario'] ?? $catalogo[$id]->precio), 2),
                 'descuento_porcentaje' => round((float) ($p['descuento_porcentaje'] ?? 0), 2),
+                // Costo de la línea al momento de la venta (receta y mano de obra): no cambia si después suben los insumos.
+                'costo_materia' => $this->costoMateria($catalogo[$id]),
+                'costo_adicional' => round((float) $catalogo[$id]->costo_adicional, 2),
             ];
         }
 
         return $lineas;
+    }
+
+    private function costoMateria(Producto $producto): float
+    {
+        return round((float) $producto->materiasPrimas->sum(fn ($mp) => $mp->pivot->cantidad_por_unidad * $mp->costoUnitario), 4);
     }
 
     /**
@@ -424,6 +482,10 @@ class VentaController extends Controller
         $calculo = CalculoVenta::calcular($lineas, $datos['descuento_tipo'], $datos['descuento_valor'], $cupon, $datos['costo_envio']);
         $calculo['cupon_id'] = $cupon?->id;
 
+        if ($calculo['subtotal'] > 99999999.99 || $calculo['total'] > 99999999.99) {
+            throw ValidationException::withMessages(['productos' => 'El total de la venta no puede superar Q99,999,999.99. Revisa cantidades y precios.']);
+        }
+
         return $calculo;
     }
 
@@ -434,6 +496,7 @@ class VentaController extends Controller
         return [
             'tipo' => $datos['tipo'],
             'fecha' => $datos['fecha'],
+            'hora' => $datos['hora'] ?? null,
             'cliente_id' => $datos['cliente_id'],
             'subtotal' => $calculo['subtotal'],
             'descuento_tipo' => $datos['descuento_tipo'],
@@ -469,6 +532,30 @@ class VentaController extends Controller
         $dias = (int) Cliente::whereKey($datos['cliente_id'])->value('dias_credito') ?: 30;
 
         return Carbon::parse($datos['fecha'])->addDays($dias)->toDateString();
+    }
+
+    /**
+     * Una venta «Reembolsada» devuelve el dinero cobrado: se registra como un pago negativo para que lo pagado
+     * quede en cero. Si la venta sale de ese estado, el reembolso se deshace y los pagos originales vuelven a contar.
+     */
+    private function sincronizarReembolso(Venta $venta): void
+    {
+        if ($venta->estados()->where('nombre', 'Reembolsada')->exists()) {
+            $neto = round((float) $venta->pagos()->sum('monto'), 2);
+            if ($neto > 0.004) {
+                $ultimo = $venta->pagos()->where('es_reembolso', false)->latest('id')->first();
+                $venta->pagos()->create([
+                    'monto' => -$neto,
+                    'fecha' => Carbon::today()->toDateString(),
+                    'metodo' => $ultimo?->metodo ?? 'efectivo',
+                    'referencia' => 'Reembolso al cliente',
+                    'es_reembolso' => true,
+                    'usuario_id' => auth()->id(),
+                ]);
+            }
+        } else {
+            $venta->pagos()->where('es_reembolso', true)->delete();
+        }
     }
 
     private function sincronizarEstado(Venta $venta, $estadoId): void
@@ -571,6 +658,8 @@ class VentaController extends Controller
                 'cantidad' => $l['cantidad'],
                 'precio_unitario' => $l['precio_unitario'],
                 'descuento_porcentaje' => $l['descuento_porcentaje'],
+                'costo_materia' => $l['costo_materia'],
+                'costo_adicional' => $l['costo_adicional'],
             ]);
         }
     }

@@ -1,69 +1,78 @@
-<p align="center"><a href="https://laravel.com" target="_blank"><img src="https://raw.githubusercontent.com/laravel/art/master/logo-lockup/5%20SVG/2%20CMYK/1%20Full%20Color/laravel-logolockup-cmyk-red.svg" width="400" alt="Laravel Logo"></a></p>
+# Doña Alicia · Gestión de chocolatería
 
-<p align="center">
-<a href="https://github.com/laravel/framework/actions"><img src="https://github.com/laravel/framework/workflows/tests/badge.svg" alt="Build Status"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/dt/laravel/framework" alt="Total Downloads"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/v/laravel/framework" alt="Latest Stable Version"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/l/laravel/framework" alt="License"></a>
-</p>
+Sistema web para administrar una chocolatería artesanal: clientes, productos y recetas, materias primas,
+producción con lotes y vencimientos, ventas (cotizaciones, pedidos por encargo, crédito y abonos), compras y
+órdenes de compra, gastos, metas, reportes y un dashboard de indicadores. Exporta a Excel y PDF.
 
-## About Laravel
+Hecho con **Laravel 11**, **Jetstream**, **Inertia.js + Vue 3**, **Tailwind** y **MySQL**.
 
-Laravel is a web application framework with expressive, elegant syntax. We believe development must be an enjoyable and creative experience to be truly fulfilling. Laravel takes the pain out of development by easing common tasks used in many web projects, such as:
+## Instalación
 
-- [Simple, fast routing engine](https://laravel.com/docs/routing).
-- [Powerful dependency injection container](https://laravel.com/docs/container).
-- Multiple back-ends for [session](https://laravel.com/docs/session) and [cache](https://laravel.com/docs/cache) storage.
-- Expressive, intuitive [database ORM](https://laravel.com/docs/eloquent).
-- Database agnostic [schema migrations](https://laravel.com/docs/migrations).
-- [Robust background job processing](https://laravel.com/docs/queues).
-- [Real-time event broadcasting](https://laravel.com/docs/broadcasting).
+Requisitos: PHP 8.2+, Composer, Node.js 18+ y MySQL/MariaDB (por ejemplo, XAMPP).
 
-Laravel is accessible, powerful, and provides tools required for large, robust applications.
+```bash
+git clone https://github.com/dani9873/Chocolateria.git
+cd Chocolateria
 
-## Learning Laravel
+composer install
+npm install
 
-Laravel has the most extensive and thorough [documentation](https://laravel.com/docs) and video tutorial library of all modern web application frameworks, making it a breeze to get started with the framework.
+cp .env.example .env          # en Windows: copy .env.example .env
+php artisan key:generate
+```
 
-You may also try the [Laravel Bootcamp](https://bootcamp.laravel.com), where you will be guided through building a modern Laravel application from scratch.
+Crea una base de datos vacía (por ejemplo `chocolateria`) y ajusta `DB_DATABASE`, `DB_USERNAME` y `DB_PASSWORD`
+en el archivo `.env`. Después:
 
-If you don't feel like reading, [Laracasts](https://laracasts.com) can help. Laracasts contains thousands of video tutorials on a range of topics including Laravel, modern PHP, unit testing, and JavaScript. Boost your skills by digging into our comprehensive video library.
+```bash
+php artisan migrate --seed         # tablas y estados de venta
+php artisan storage:link           # IMPORTANTE: sin esto no cargan las imágenes de los productos
+npm run build                      # (o `npm run dev` mientras desarrollas)
+php artisan serve                  # http://127.0.0.1:8000
+```
 
-## Laravel Sponsors
+### Datos de demostración (opcional)
 
-We would like to extend our thanks to the following sponsors for funding Laravel development. If you are interested in becoming a sponsor, please visit the [Laravel Partners program](https://partners.laravel.com).
+```bash
+php artisan db:seed --class=DemoSeeder
+```
 
-### Premium Partners
+Carga clientes, productos, ventas de dos años, compras, producción, gastos y metas para ver el sistema funcionando.
+Solo corre si todavía no hay ventas.
 
-- **[Vehikl](https://vehikl.com/)**
-- **[Tighten Co.](https://tighten.co)**
-- **[WebReinvent](https://webreinvent.com/)**
-- **[Kirschbaum Development Group](https://kirschbaumdevelopment.com)**
-- **[64 Robots](https://64robots.com)**
-- **[Curotec](https://www.curotec.com/services/technologies/laravel/)**
-- **[Cyber-Duck](https://cyber-duck.co.uk)**
-- **[DevSquad](https://devsquad.com/hire-laravel-developers)**
-- **[Jump24](https://jump24.co.uk)**
-- **[Redberry](https://redberry.international/laravel/)**
-- **[Active Logic](https://activelogic.com)**
-- **[byte5](https://byte5.de)**
-- **[OP.GG](https://op.gg)**
+## Configuración en `.env`
 
-## Contributing
+**Datos del negocio** (salen en las cotizaciones y comprobantes en PDF; los vacíos no se imprimen).
+Los valores con espacios deben ir entre comillas:
 
-Thank you for considering contributing to the Laravel framework! The contribution guide can be found in the [Laravel documentation](https://laravel.com/docs/contributions).
+```
+EMPRESA_NOMBRE="Doña Alicia"
+EMPRESA_TELEFONO="2234-5678"
+EMPRESA_WHATSAPP="5555-1234"
+EMPRESA_EMAIL="ventas@ejemplo.com"
+EMPRESA_DIRECCION="4a calle 5-20, Zona 1, Antigua Guatemala"
+EMPRESA_NIT="1234567-8"
+```
 
-## Code of Conduct
+**Correo electrónico.** Por defecto `MAIL_MAILER=log`: los correos (recuperar contraseña, verificación) **no se envían**,
+solo se escriben en `storage/logs/laravel.log`. Para enviarlos de verdad configura un servidor SMTP, por ejemplo con
+una cuenta de Gmail y una [contraseña de aplicación](https://myaccount.google.com/apppasswords):
 
-In order to ensure that the Laravel community is welcoming to all, please review and abide by the [Code of Conduct](https://laravel.com/docs/contributions#code-of-conduct).
+```
+MAIL_MAILER=smtp
+MAIL_HOST=smtp.gmail.com
+MAIL_PORT=587
+MAIL_USERNAME=tu-cuenta@gmail.com
+MAIL_PASSWORD="contraseña de aplicación"
+MAIL_ENCRYPTION=tls
+MAIL_FROM_ADDRESS=tu-cuenta@gmail.com
+```
 
-## Security Vulnerabilities
+Mientras no tengas correo configurado, puedes cambiar la contraseña de un usuario desde la consola:
 
-If you discover a security vulnerability within Laravel, please send an e-mail to Taylor Otwell via [taylor@laravel.com](mailto:taylor@laravel.com). All security vulnerabilities will be promptly addressed.
-
-## License
-
-The Laravel framework is open-sourced software licensed under the [MIT license](https://opensource.org/licenses/MIT).
+```bash
+php artisan usuarios:restablecer-contrasena correo@ejemplo.com
+```
 
 ## Pruebas automáticas
 
@@ -72,5 +81,6 @@ php artisan test
 ```
 
 Las pruebas usan una base de datos MySQL **aparte** (`chocolateria_test`), que se crea sola con las credenciales del `.env`;
-nunca tocan la base de datos real. Cubren ventas (descuentos, cupones, abonos, cotizaciones, stock), inventario
-(producción, lotes, órdenes de compra, conteos), KPIs, reportes y los listados con búsqueda y paginación en el servidor.
+nunca tocan la base de datos real. Cubren ventas (descuentos, cupones, abonos, cotizaciones, reembolsos, stock),
+inventario (producción, lotes, órdenes de compra, conteos), KPIs, reportes, límites de validación y los listados con
+búsqueda y paginación en el servidor.

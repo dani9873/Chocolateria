@@ -119,7 +119,7 @@ const logout = () => {
                                         <div class="w-60">
                                             <!-- Team Management -->
                                             <div class="block px-4 py-2 text-xs text-gray-400">
-                                                Manage Team
+                                                Administrar equipo
                                             </div>
 
                                             <!-- Team Settings -->
@@ -129,14 +129,14 @@ const logout = () => {
                                                     .current_team
                                             )
                                                 ">
-                                                Team Settings
+                                                Configuración del equipo
                                             </DropdownLink>
 
                                             <DropdownLink v-if="
                                                 $page.props.jetstream
                                                     .canCreateTeams
                                             " :href="route('teams.create')">
-                                                Create New Team
+                                                Crear equipo nuevo
                                             </DropdownLink>
 
                                             <!-- Team Switcher -->
@@ -147,7 +147,7 @@ const logout = () => {
                                                 <div class="border-t border-gray-200" />
 
                                                 <div class="block px-4 py-2 text-xs text-gray-400">
-                                                    Switch Teams
+                                                    Cambiar de equipo
                                                 </div>
 
                                                 <template v-for="team in $page.props
@@ -220,18 +220,18 @@ const logout = () => {
                                     <template #content>
                                         <!-- Account Management -->
                                         <div class="block px-4 py-2 text-xs text-gray-400">
-                                            Manage Account
+                                            Administrar cuenta
                                         </div>
 
                                         <DropdownLink :href="route('profile.show')">
-                                            Profile
+                                            Perfil
                                         </DropdownLink>
 
                                         <DropdownLink v-if="
                                             $page.props.jetstream
                                                 .hasApiFeatures
                                         " :href="route('api-tokens')">
-                                            API Tokens
+                                            Tokens de API
                                         </DropdownLink>
 
                                         <div class="border-t border-gray-200" />
@@ -239,7 +239,7 @@ const logout = () => {
                                         <!-- Authentication -->
                                         <form @submit.prevent="logout">
                                             <DropdownLink as="button">
-                                                Log Out
+                                                Cerrar sesión
                                             </DropdownLink>
                                         </form>
                                     </template>
@@ -311,18 +311,18 @@ const logout = () => {
 
                         <div class="mt-3 space-y-1">
                             <ResponsiveNavLink :href="route('profile.show')" :active="route().current('profile.show')">
-                                Profile
+                                Perfil
                             </ResponsiveNavLink>
 
                             <ResponsiveNavLink v-if="$page.props.jetstream.hasApiFeatures" :href="route('api-tokens')"
                                 :active="route().current('api-tokens')">
-                                API Tokens
+                                Tokens de API
                             </ResponsiveNavLink>
 
                             <!-- Authentication -->
                             <form method="POST" @submit.prevent="logout">
                                 <ResponsiveNavLink as="button">
-                                    Log Out
+                                    Cerrar sesión
                                 </ResponsiveNavLink>
                             </form>
 
@@ -331,7 +331,7 @@ const logout = () => {
                                 <div class="border-t border-gray-200" />
 
                                 <div class="block px-4 py-2 text-xs text-gray-400">
-                                    Manage Team
+                                    Administrar equipo
                                 </div>
 
                                 <!-- Team Settings -->
@@ -340,12 +340,12 @@ const logout = () => {
                                     $page.props.auth.user.current_team
                                 )
                                     " :active="route().current('teams.show')">
-                                    Team Settings
+                                    Configuración del equipo
                                 </ResponsiveNavLink>
 
                                 <ResponsiveNavLink v-if="$page.props.jetstream.canCreateTeams"
                                     :href="route('teams.create')" :active="route().current('teams.create')">
-                                    Create New Team
+                                    Crear equipo nuevo
                                 </ResponsiveNavLink>
 
                                 <!-- Team Switcher -->
@@ -356,7 +356,7 @@ const logout = () => {
                                     <div class="border-t border-gray-200" />
 
                                     <div class="block px-4 py-2 text-xs text-gray-400">
-                                        Switch Teams
+                                        Cambiar de equipo
                                     </div>
 
                                     <template v-for="team in $page.props.auth.user

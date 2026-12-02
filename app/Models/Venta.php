@@ -19,7 +19,7 @@ class Venta extends Model
     public const TIPOS_ENTREGA = ['tienda', 'domicilio', 'recoger'];
 
     protected $fillable = [
-        'tipo', 'fecha', 'total', 'subtotal', 'cliente_id', 'usuario_id',
+        'tipo', 'fecha', 'hora', 'total', 'subtotal', 'cliente_id', 'usuario_id',
         'descuento_tipo', 'descuento_valor', 'descuento_monto', 'cupon_id', 'descuento_cupon',
         'tipo_entrega', 'costo_envio', 'direccion_entrega', 'fecha_entrega',
         'forma_pago', 'fecha_vencimiento', 'valida_hasta', 'notas',
@@ -101,7 +101,7 @@ class Venta extends Model
     public function productos()
     {
         return $this->belongsToMany(Producto::class, 'venta_producto', 'idventa', 'idProducto')
-            ->withPivot('cantidad', 'precio_unitario', 'descuento_porcentaje')
+            ->withPivot('cantidad', 'precio_unitario', 'descuento_porcentaje', 'costo_materia', 'costo_adicional')
             ->withTimestamps();
     }
 

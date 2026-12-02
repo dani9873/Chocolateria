@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Rules\FechaRazonable;
 use App\Models\Gasto;
 use App\Models\Proveedor;
 use App\Support\Consulta;
@@ -95,7 +96,7 @@ class GastoController extends Controller
     private function validar(Request $request): array
     {
         return $request->validate([
-            'fecha' => 'required|date',
+            'fecha' => ['required', 'date', FechaRazonable::hastaHoy()],
             'categoria' => 'required|string|max:60',
             'descripcion' => 'required|string|max:255',
             'monto' => 'required|numeric|gt:0|max:99999999',

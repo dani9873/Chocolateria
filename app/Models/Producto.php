@@ -59,7 +59,7 @@ class Producto extends Model
     public function ventas()
     {
         return $this->belongsToMany(Venta::class, 'venta_producto', 'idProducto', 'idventa')
-                    ->withPivot('cantidad', 'precio_unitario', 'descuento_porcentaje')
+                    ->withPivot('cantidad', 'precio_unitario', 'descuento_porcentaje', 'costo_materia', 'costo_adicional')
                     ->withTimestamps();
     }
 }

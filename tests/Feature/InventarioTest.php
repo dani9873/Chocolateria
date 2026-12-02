@@ -144,9 +144,9 @@ it('solo se cancela una orden pedida, solo se elimina si no fue recibida y el pa
     $this->delete("/ordenes-compra/{$orden->id}")->assertSessionHas('error');
     expect(OrdenCompra::count())->toBe(1);
 
-    $this->post("/ordenes-compra/{$orden->id}/pagar", ['pagada_at' => '2026-12-03', 'metodo_pago' => 'transferencia'])->assertSessionHasNoErrors();
-    expect($orden->fresh()->pagada_at->toDateString())->toBe('2026-12-03');
-    $this->post("/ordenes-compra/{$orden->id}/pagar", ['pagada_at' => '2026-12-04', 'metodo_pago' => 'efectivo'])->assertSessionHas('error');
+    $this->post("/ordenes-compra/{$orden->id}/pagar", ['pagada_at' => '2026-12-02', 'metodo_pago' => 'transferencia'])->assertSessionHasNoErrors();
+    expect($orden->fresh()->pagada_at->toDateString())->toBe('2026-12-02');
+    $this->post("/ordenes-compra/{$orden->id}/pagar", ['pagada_at' => '2026-12-02', 'metodo_pago' => 'efectivo'])->assertSessionHas('error');
     expect($orden->fresh()->metodo_pago)->toBe('transferencia');
 });
 

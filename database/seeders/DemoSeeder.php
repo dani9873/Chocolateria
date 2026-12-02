@@ -336,10 +336,14 @@ class DemoSeeder extends Seeder
         // La tableta de cacao puro dejó de venderse hace meses (producto sin rotación).
         $vendibles = $productos->filter(fn ($p) => $p->nombre !== 'Tableta de cacao puro 200g' || $fecha->diffInDays($hoy) >= 90);
         foreach ($vendibles->shuffle()->take(mt_rand(1, $maxProductos)) as $p) {
+            $p->loadMissing('materiasPrimas');
+            $factor = $fecha->year < $hoy->year ? 0.95 : 1.0;
             $lineas[$p->id] = [
                 'cantidad' => mt_rand(1, $p->precio > 100 ? 2 : 6) * $multiplicador,
                 'precio_unitario' => $this->precioA($p, $fecha, $hoy),
                 'descuento_porcentaje' => mt_rand(1, 100) <= 8 ? 10.0 : 0.0, // alguna línea con 10% de descuento
+                'costo_materia' => round($p->costoReceta() * $factor, 4),
+                'costo_adicional' => round((float) $p->costo_adicional * $factor, 2),
             ];
         }
         return $lineas;
@@ -387,6 +391,7 @@ class DemoSeeder extends Seeder
         $venta = Venta::create([
             'tipo' => 'venta',
             'fecha' => $fecha->toDateString(),
+            'hora' => $hora->format('H:i'),
             'total' => $calculo['total'],
             'subtotal' => $calculo['subtotal'],
             'descuento_tipo' => $descuentoTipo,
@@ -435,6 +440,20 @@ class DemoSeeder extends Seeder
 
     /** Pagos coherentes con la antigüedad: contado casi siempre pagado; crédito con abonos y algunos vencidos. */
     private function registrarPagos(Venta $venta, string $estado, int $dias, bool $credito, array $usuarios, Carbon $hora): void
+    {
+        $this->crearPagosBase($venta, $estado, $dias, $credito, $usuarios, $hora);
+
+        // Una venta reembolsada devuelve el dinero: pago negativo marcado como reembolso.
+        $neto = round((float) $venta->pagos()->sum('monto'), 2);
+        if ($estado === 'Reembolsada' && $neto > 0) {
+            Pago::create([
+                'venta_id' => $venta->id, 'monto' => -$neto, 'fecha' => $venta->fecha->copy()->addDays(mt_rand(1, 3))->toDateString(),
+                'metodo' => 'efectivo', 'referencia' => 'Reembolso al cliente', 'es_reembolso' => true, 'usuario_id' => $usuarios[0],
+            ]);
+        }
+    }
+
+    private function crearPagosBase(Venta $venta, string $estado, int $dias, bool $credito, array $usuarios, Carbon $hora): void
     {
         if ($estado === 'Cancelada' || $venta->total <= 0) return;
 

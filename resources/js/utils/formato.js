@@ -1,5 +1,12 @@
 const moneda = new Intl.NumberFormat('es-GT', { style: 'currency', currency: 'GTQ' });
 
+/** '1 unidad' / '5 unidades' (otras unidades, como kg o L, no cambian). */
+export const textoCantidad = (cantidad, unidad) => {
+    const n = aNumero(cantidad);
+    const u = unidad === 'unidades' ? 'unidad' : unidad;
+    return `${n.toLocaleString('es-GT', { maximumFractionDigits: 2 })} ${u === 'unidad' && n !== 1 ? 'unidades' : u}`;
+};
+
 export const aNumero = (valor) => {
     const n = parseFloat(valor);
     return Number.isFinite(n) ? n : 0;

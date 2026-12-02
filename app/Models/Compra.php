@@ -29,6 +29,11 @@ class Compra extends Model
         return $this->belongsTo(User::class, 'usuario_id');
     }
 
+    public function orden()
+    {
+        return $this->belongsTo(OrdenCompra::class, 'orden_compra_id');
+    }
+
     public function proveedor()
     {
         return $this->belongsTo(Proveedor::class, 'proveedor_id');

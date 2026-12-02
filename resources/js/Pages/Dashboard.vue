@@ -9,7 +9,7 @@ import {
     Chart as ChartJS, Title, Tooltip, Legend, LineElement, LinearScale, PointElement,
     CategoryScale, BarElement, Filler,
 } from 'chart.js';
-import { aNumero, formatoMoneda, formatoNumero, formatoFecha } from '@/utils/formato';
+import { aNumero, formatoMoneda, formatoNumero, formatoFecha, textoCantidad } from '@/utils/formato';
 import ExportarMenu from '@/Components/ExportarMenu.vue';
 
 ChartJS.register(Title, Tooltip, Legend, LineElement, LinearScale, PointElement, CategoryScale, BarElement, Filler);
@@ -228,7 +228,9 @@ const hojasDatos = () => {
         kpi('Clientes', 'Clientes nuevos', clientes.value.nuevos, 'entero'),
         kpi('Clientes', 'Frecuencia de compra (días)', clientes.value.frecuenciaCompraDias, 'numero'),
         kpi('Clientes', 'Retención de clientes', clientes.value.retencion, 'porcentaje'),
-        kpi('Inventario', 'Valor del inventario', inventario.value.valorInventario, 'moneda'),
+        kpi('Inventario', 'Valor del inventario (a costo)', inventario.value.valorInventario, 'moneda'),
+        kpi('Inventario', '   · Productos terminados', inventario.value.valorProductos, 'moneda'),
+        kpi('Inventario', '   · Materias primas', inventario.value.valorMaterias, 'moneda'),
         kpi('Inventario', 'Rotación de inventario', inventario.value.rotacion, 'numero'),
         kpi('Inventario', 'Días de inventario restante', inventario.value.diasInventarioRestante, 'numero'),
         kpi('Inventario', 'Alertas de stock bajo', inventario.value.alertasStockBajo, 'entero'),
@@ -452,10 +454,10 @@ const hojasDatos = () => {
                 <section class="bg-white shadow sm:rounded-lg p-6">
                     <h3 class="text-lg font-semibold mb-4">Inventario</h3>
                     <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                        <KpiCard titulo="Valor del inventario" :valor="inventario.valorInventario" :formato="formatoMoneda" :cargando="cargando"
-                            :detalle="`${formatoNumero(inventario.unidadesEnStock, 0)} unidades de producto a precio de venta`" />
+                        <KpiCard titulo="Valor del inventario (a costo)" :valor="inventario.valorInventario" :formato="formatoMoneda" :cargando="cargando"
+                            :detalle="`Productos ${formatoMoneda(inventario.valorProductos)} + materias primas ${formatoMoneda(inventario.valorMaterias)}`" />
                         <KpiCard titulo="Rotación de inventario" :valor="inventario.rotacion" :formato="(v) => `${formatoNumero(v, 2)} veces`" :cargando="cargando"
-                            detalle="Ventas del período ÷ valor del inventario" vacio="No hay inventario de productos" />
+                            detalle="Costo de lo vendido ÷ valor del inventario" vacio="No hay inventario valorizado" />
                         <KpiCard titulo="Días de inventario restante" :valor="inventario.diasInventarioRestante" :formato="(v) => `${formatoNumero(v, 0)} días`" :cargando="cargando"
                             detalle="Al ritmo de venta de los últimos 30 días" vacio="Sin ventas en los últimos 30 días" />
                         <KpiCard titulo="Lotes por vencer" :valor="inventario.alertasVencimiento?.length ?? 0" :cargando="cargando"
@@ -473,7 +475,7 @@ const hojasDatos = () => {
                             <li v-for="(l, i) in inventario.alertasVencimiento" :key="i" class="flex justify-between px-3 py-1.5">
                                 <span>{{ l.nombre }} <span class="text-xs text-gray-400">({{ l.lote }})</span></span>
                                 <span class="tabular-nums" :class="l.estado === 'vencido' ? 'text-red-700 font-semibold' : 'text-amber-700'">
-                                    {{ formatoNumero(l.restante) }} {{ l.unidad }} · {{ l.estado === 'vencido' ? `vencido hace ${Math.abs(l.dias)} d` : `vence en ${l.dias} d (${formatoFecha(l.vence)})` }}
+                                    {{ textoCantidad(l.restante, l.unidad) }} · {{ l.estado === 'vencido' ? `vencido hace ${Math.abs(l.dias)} d` : `vence en ${l.dias} d (${formatoFecha(l.vence)})` }}
                                 </span>
                             </li>
                         </ul>

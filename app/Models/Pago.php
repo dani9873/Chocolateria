@@ -8,10 +8,11 @@ class Pago extends Model
 {
     public const METODOS = ['efectivo', 'tarjeta', 'transferencia', 'cheque'];
 
-    protected $fillable = ['venta_id', 'monto', 'fecha', 'metodo', 'referencia', 'usuario_id'];
+    protected $fillable = ['venta_id', 'monto', 'fecha', 'metodo', 'referencia', 'es_reembolso', 'usuario_id'];
 
     protected $casts = [
         'monto' => 'float',
+        'es_reembolso' => 'boolean',
         'fecha' => 'date:Y-m-d',
     ];
 

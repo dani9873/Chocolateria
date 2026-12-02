@@ -104,12 +104,15 @@ const resumenProductos = (venta) =>
 
 const estadoInicial = () => props.estados.find((e) => e.nombre === 'Pendiente')?.id ?? props.estados[0]?.id ?? '';
 
+const horaActual = () => new Date().toTimeString().slice(0, 5);
+
 const lineaVacia = () => ({ id: '', cantidad: 1, precio_unitario: 0, descuento_porcentaje: 0 });
 
 const form = useForm({
     id: null,
     tipo: 'venta',
     fecha: hoyISO(),
+    hora: '',
     cliente_id: '',
     productos: [lineaVacia()],
     estado: estadoInicial(),
@@ -226,6 +229,7 @@ const abrirNuevo = (tipo = 'venta') => {
     form.reset();
     form.tipo = tipo;
     form.fecha = hoyISO();
+    form.hora = horaActual();
     form.productos = [lineaVacia()];
     form.estado = estadoInicial();
     showModal.value = true;
@@ -237,6 +241,7 @@ const abrirEdicion = (venta) => {
     form.id = venta.id;
     form.tipo = venta.tipo;
     form.fecha = String(venta.fecha).slice(0, 10);
+    form.hora = venta.hora ? String(venta.hora).slice(0, 5) : '';
     form.cliente_id = venta.cliente_id;
     form.productos = venta.productos.map((p) => ({
         id: p.id,
@@ -274,6 +279,7 @@ const submitForm = () => {
     form.transform((d) => ({
         ...d,
         estado: d.tipo === 'cotizacion' ? null : d.estado,
+        hora: d.hora || null,
         cupon: d.cupon.trim() || null,
         fecha_entrega: d.fecha_entrega || null,
         fecha_vencimiento: d.fecha_vencimiento || null,
@@ -347,9 +353,19 @@ const eliminarAbono = (pago) => {
 };
 
 const convertir = (tipo) => {
+    const v = detalle.value;
     const nombre = tipo === 'venta' ? 'venta' : 'pedido por encargo';
-    if (confirm(`¿Convertir esta cotización en ${nombre}? Se descontarán los productos del inventario.`)) {
-        router.post(route('ventas.convertir', detalleId.value), { tipo }, {
+    const avisos = [];
+    if (v.valida_hasta && v.valida_hasta < hoyISO()) avisos.push(`La cotización venció el ${formatoFecha(v.valida_hasta)}.`);
+    const cambios = v.productos
+        .filter((p) => Math.abs(aNumero(p.pivot.precio_unitario) - aNumero(p.precio)) > 0.004)
+        .map((p) => `• ${p.nombre}: cotizado a ${formatoMoneda(p.pivot.precio_unitario)}, precio actual ${formatoMoneda(p.precio)}`);
+    if (cambios.length) avisos.push(`Estos precios cambiaron desde que se cotizó:\n${cambios.join('\n')}`);
+
+    const mensaje = `¿Convertir esta cotización en ${nombre}? Se descontarán los productos del inventario.`
+        + (avisos.length ? `\n\n⚠ ${avisos.join('\n\n')}\n\nSe respetarán los precios de la cotización.` : '');
+    if (confirm(mensaje)) {
+        router.post(route('ventas.convertir', detalleId.value), { tipo, forzar: true }, {
             preserveScroll: true,
             onSuccess: () => { detalleId.value = null; },
             onError: (errores) => alert(Object.values(errores)[0]),
@@ -652,9 +668,12 @@ const chartOptions = {
                             <JetInputError :message="form.errors.tipo" class="mt-2" />
                         </div>
                         <div>
-                            <JetInputLabel for="fecha" value="Fecha *" />
-                            <input id="fecha" v-model="form.fecha" type="date" :class="input" required />
-                            <JetInputError :message="form.errors.fecha" class="mt-2" />
+                            <JetInputLabel for="fecha" value="Fecha y hora *" />
+                            <div class="flex gap-2">
+                                <input id="fecha" v-model="form.fecha" type="date" :max="hoyISO()" :class="input" required />
+                                <input id="hora" v-model="form.hora" type="time" :class="input" class="!w-28" title="Hora real de la venta (para el reporte por hora)" />
+                            </div>
+                            <JetInputError :message="form.errors.fecha || form.errors.hora" class="mt-2" />
                         </div>
                         <div>
                             <JetInputLabel for="cliente" value="Cliente *" />
@@ -945,9 +964,9 @@ const chartOptions = {
                                     <td class="py-1">{{ METODOS[pago.metodo] ?? pago.metodo }}</td>
                                     <td class="py-1">{{ pago.referencia || '—' }}</td>
                                     <td class="py-1">{{ pago.usuario?.name ?? '—' }}</td>
-                                    <td class="py-1 text-right tabular-nums">{{ formatoMoneda(pago.monto) }}</td>
+                                    <td class="py-1 text-right tabular-nums" :class="pago.es_reembolso ? 'text-red-700 font-semibold' : ''">{{ formatoMoneda(pago.monto) }}</td>
                                     <td class="py-1 text-right">
-                                        <button type="button" @click="eliminarAbono(pago)" class="text-red-600 hover:text-red-900" title="Eliminar abono">✕</button>
+                                        <button v-if="!pago.es_reembolso" type="button" @click="eliminarAbono(pago)" class="text-red-600 hover:text-red-900" title="Eliminar abono">✕</button>
                                     </td>
                                 </tr>
                             </tbody>

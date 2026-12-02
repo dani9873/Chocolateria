@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Rules\FechaRazonable;
 use App\Models\Compra;
 use App\Models\MateriaPrima;
 use App\Models\User;
@@ -120,6 +121,17 @@ class CompraController extends Controller
     {
         $validated = $this->validar($request);
 
+        // La compra de una orden recibida debe coincidir con la orden: cantidad, materia y monto no se cambian aquí.
+        if ($compra->orden_compra_id && (
+            (int) $validated['materia_prima_id'] !== $compra->materia_prima_id
+            || abs((float) $validated['cantidad'] - $compra->cantidad) > 0.0001
+            || abs((float) $validated['monto'] - $compra->monto) > 0.004
+        )) {
+            throw ValidationException::withMessages([
+                'cantidad' => 'Esta compra viene de la orden ' . ($compra->orden?->numero ?? '') . ': no se pueden cambiar su materia prima, cantidad ni monto. Registra un ajuste de inventario para corregir diferencias.',
+            ]);
+        }
+
         DB::transaction(function () use ($compra, $validated) {
             // Revierte el efecto anterior (puede ser otra materia prima) y aplica el nuevo.
             $this->moverInventario($compra->materia_prima_id, -$compra->cantidad);
@@ -132,6 +144,13 @@ class CompraController extends Controller
 
     public function destroy(Compra $compra)
     {
+        if ($compra->orden_compra_id) {
+            return back(302, [], route('compras.index'))->with(
+                'error',
+                'Esta compra pertenece a la orden ' . ($compra->orden?->numero ?? '') . ' y no se puede eliminar por separado.'
+            );
+        }
+
         try {
             DB::transaction(function () use ($compra) {
                 $this->moverInventario($compra->materia_prima_id, -$compra->cantidad);
@@ -151,18 +170,18 @@ class CompraController extends Controller
     {
         return $request->validate([
             'tipoTransaccion' => 'required|in:compra,ajuste',
-            'monto' => 'required|numeric|min:0',
+            'monto' => 'required|numeric|min:0|max:99999999',
             'descripcion' => 'required|string|max:255',
-            'fecha' => 'required|date',
+            'fecha' => ['required', 'date', FechaRazonable::hastaHoy()],
             'categoria' => 'required|string|max:255',
             'usuario_id' => 'required|exists:users,id',
             'materia_prima_id' => 'required|exists:materia_primas,id',
             'proveedor_id' => 'nullable|exists:proveedores,id',
-            'fecha_vencimiento' => 'nullable|date|after_or_equal:fecha',
+            'fecha_vencimiento' => ['nullable', 'date', 'after_or_equal:fecha', FechaRazonable::hasta('+20 years')],
             // Una compra siempre suma; un ajuste puede ser negativo (merma) pero no cero.
             'cantidad' => $request->input('tipoTransaccion') === 'ajuste'
-                ? 'required|numeric|not_in:0'
-                : 'required|numeric|gt:0',
+                ? 'required|numeric|not_in:0|min:-99999999|max:99999999'
+                : 'required|numeric|gt:0|max:99999999',
         ], [
             'cantidad.gt' => 'La cantidad de una compra debe ser mayor que 0.',
             'cantidad.not_in' => 'La cantidad del ajuste no puede ser 0.',

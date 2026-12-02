@@ -10,10 +10,10 @@ defineProps({
 </script>
 
 <template>
-    <AppLayout title="API Tokens">
+    <AppLayout title="Tokens de API">
         <template #header>
             <h2 class="font-semibold text-xl text-gray-800 leading-tight">
-                API Tokens
+                Tokens de API
             </h2>
         </template>
 

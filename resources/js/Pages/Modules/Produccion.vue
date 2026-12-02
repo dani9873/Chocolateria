@@ -9,7 +9,7 @@ import JetInputError from '@/Components/InputError.vue';
 import ExportarMenu from '@/Components/ExportarMenu.vue';
 import Paginacion from '@/Components/Paginacion.vue';
 import { useTabla } from '@/utils/useTabla';
-import { aNumero, formatoMoneda, formatoNumero, formatoFecha, hoyISO } from '@/utils/formato';
+import { aNumero, formatoMoneda, formatoNumero, formatoFecha, hoyISO, textoCantidad } from '@/utils/formato';
 
 const props = defineProps({
     producciones: { type: Array, default: () => [] },
@@ -181,7 +181,7 @@ const hojas = () => [
                                         <td class="py-2 px-4">{{ formatoFecha(l.fecha) }}</td>
                                         <td class="py-2 px-4">{{ l.vence ? formatoFecha(l.vence) : '—' }}</td>
                                         <td class="py-2 px-4 text-right tabular-nums">{{ textoDias(l) }}</td>
-                                        <td class="py-2 px-4 text-right tabular-nums">{{ formatoNumero(l.restante) }} {{ l.unidad }}</td>
+                                        <td class="py-2 px-4 text-right tabular-nums">{{ textoCantidad(l.restante, l.unidad) }}</td>
                                         <td class="py-2 px-4">
                                             <span class="px-2 py-1 rounded-full text-xs font-semibold" :class="ESTADOS[l.estado].clase">{{ ESTADOS[l.estado].texto }}</span>
                                         </td>
@@ -260,7 +260,7 @@ const hojas = () => [
                     </div>
                     <div>
                         <JetInputLabel for="fecha" value="Fecha de producción *" />
-                        <input id="fecha" v-model="form.fecha" type="date" :class="input" required />
+                        <input id="fecha" v-model="form.fecha" type="date" :max="hoyISO()" :class="input" required />
                         <JetInputError :message="form.errors.fecha" class="mt-2" />
                     </div>
                     <div>

@@ -147,15 +147,18 @@ it('mide clientes activos, nuevos y retención', function () {
         ->and($c['retencion'])->toEqual(50.0); // de 2 que ya habían comprado, 1 volvió
 });
 
-it('el valor del inventario y las alertas de stock bajo y vencimiento se calculan con los datos actuales', function () {
-    $mp = nuevaMateria(['cantidadDisponible' => 1, 'stock_minimo' => 5]);
-    $bajo = nuevoProducto(['precio' => 10, 'cantidadDisponible' => 2, 'stock_minimo' => 5]);
-    nuevoProducto(['precio' => 20, 'cantidadDisponible' => 10, 'stock_minimo' => 1]);
+it('el inventario se valora a costo (productos con receta y mano de obra, más materias primas) y avisa de stock bajo y vencimientos', function () {
+    $mp = nuevaMateria(['cantidadDisponible' => 1, 'stock_minimo' => 5, 'costoUnitario' => 10]);                    // Q10
+    $insumo = nuevaMateria(['cantidadDisponible' => 0, 'costoUnitario' => 4]);
+    $bajo = nuevoProducto(['precio' => 10, 'costo_adicional' => 1, 'cantidadDisponible' => 2, 'stock_minimo' => 5], [[$insumo, 0.5]]); // costo 3 × 2 = Q6
+    nuevoProducto(['precio' => 20, 'costo_adicional' => 2, 'cantidadDisponible' => 10, 'stock_minimo' => 1]);       // costo 2 × 10 = Q20
     Produccion::create(['producto_id' => $bajo->id, 'cantidad' => 2, 'fecha' => '2026-12-01', 'lote' => 'L1', 'fecha_vencimiento' => '2026-12-20']);
 
     $i = kpi()['inventario'];
 
-    expect($i['valorInventario'])->toEqual(220.0)            // 2 × 10 + 10 × 20
+    expect($i['valorProductos'])->toEqual(26.0)
+        ->and($i['valorMaterias'])->toEqual(10.0)
+        ->and($i['valorInventario'])->toEqual(36.0)
         ->and($i['unidadesEnStock'])->toEqual(12)
         ->and($i['alertasStockBajo'])->toEqual(2)            // el producto y la materia prima
         ->and($i['alertasVencimiento'])->toHaveCount(1)

@@ -44,7 +44,7 @@ class ReporteController extends Controller
 
         $ventas = Venta::validas()->with(['usuario:id,name', 'cliente:id,nombre,tipo_cliente'])
             ->whereBetween('fecha', [$inicio->toDateString(), $fin->toDateString()])
-            ->get(['id', 'fecha', 'total', 'usuario_id', 'cliente_id', 'created_at']);
+            ->get(['id', 'fecha', 'hora', 'total', 'usuario_id', 'cliente_id', 'created_at']);
         $totalVentas = round($ventas->sum('total'), 2);
 
         $porProducto = $this->porProducto($kpi, $inicio, $fin);
@@ -99,17 +99,17 @@ class ReporteController extends Controller
     /** Unidades, ingresos de línea, costo real (receta + mano de obra) y margen de cada producto vendido. */
     private function porProducto(KPIController $kpi, Carbon $inicio, Carbon $fin)
     {
-        $costos = Producto::with('materiasPrimas')->get()->mapWithKeys(fn ($p) => [$p->id => $p->costoReceta() + $p->costo_adicional]);
-
         return $kpi->lineasVendidas($inicio, $fin)
             ->groupBy('productos.id', 'productos.nombre', 'productos.categoria')
             ->select(
                 'productos.id', 'productos.nombre', 'productos.categoria',
                 DB::raw('SUM(venta_producto.cantidad) as unidades'),
-                DB::raw('SUM(venta_producto.cantidad * COALESCE(venta_producto.precio_unitario, productos.precio) * (1 - venta_producto.descuento_porcentaje / 100)) as ingresos')
-            )->get()->map(function ($r) use ($costos) {
+                DB::raw('SUM(venta_producto.cantidad * COALESCE(venta_producto.precio_unitario, productos.precio) * (1 - venta_producto.descuento_porcentaje / 100)) as ingresos'),
+                // Costo real al momento de cada venta (receta + mano de obra guardados en la línea).
+                DB::raw('SUM(venta_producto.cantidad * (' . KPIController::COSTO_MATERIA_SQL . ' + ' . KPIController::COSTO_ADICIONAL_SQL . ')) as costo')
+            )->get()->map(function ($r) {
                 $ingresos = round((float) $r->ingresos, 2);
-                $costo = round($r->unidades * ($costos[$r->id] ?? 0), 2);
+                $costo = round((float) $r->costo, 2);
                 return [
                     'nombre' => $r->nombre, 'categoria' => $r->categoria, 'unidades' => (int) $r->unidades,
                     'ingresos' => $ingresos, 'costo' => $costo, 'margen' => round($ingresos - $costo, 2),
@@ -134,7 +134,8 @@ class ReporteController extends Controller
     private function porHora($ventas)
     {
         if ($ventas->isEmpty()) return [];
-        $porHora = $ventas->groupBy(fn ($v) => $v->created_at->hour);
+        // Hora real de la venta; las ventas antiguas sin hora usan la del registro.
+        $porHora = $ventas->groupBy(fn ($v) => $v->hora ? (int) substr($v->hora, 0, 2) : $v->created_at->hour);
         return collect(range($porHora->keys()->min(), $porHora->keys()->max()))->map(fn ($h) => [
             'nombre' => sprintf('%02d:00', $h),
             'ventas' => $porHora->get($h, collect())->count(),

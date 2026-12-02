@@ -31,7 +31,7 @@ const submit = () => {
 </script>
 
 <template>
-    <Head title="Log in" />
+    <Head title="Iniciar sesión" />
     <div
         style="
             background-image: url('/images/logIn.jpeg');
@@ -58,7 +58,7 @@ const submit = () => {
                     <div>
                         <InputLabel
                             for="email"
-                            value="Correo electronico"
+                            value="Correo electrónico"
                             class="text-white"
                         />
                         <TextInput
@@ -100,7 +100,7 @@ const submit = () => {
                                 name="remember"
                             />
                             <span class="ms-2 text-sm text-white"
-                                >Recuerdame</span
+                                >Recuérdame</span
                             >
                         </label>
                     </div>
@@ -111,7 +111,7 @@ const submit = () => {
                             :href="route('password.request')"
                             class="underline text-sm text-gray-600 hover:text-gray-900 rounded-md focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500"
                         >
-                            Forgot your password?
+                            ¿Olvidaste tu contraseña?
                         </Link>
 
                         <Link

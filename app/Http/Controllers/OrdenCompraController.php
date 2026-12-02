@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Rules\FechaRazonable;
 use App\Models\Compra;
 use App\Models\MateriaPrima;
 use App\Models\OrdenCompra;
@@ -11,6 +12,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 
 class OrdenCompraController extends Controller
@@ -48,6 +50,9 @@ class OrdenCompraController extends Controller
         if ($orden->estado !== 'pedida') {
             return back()->with('error', 'Solo se pueden editar órdenes que aún no se reciben.');
         }
+        if ($orden->pagada_at) {
+            return back()->with('error', 'Esta orden ya fue pagada: su total no se puede cambiar.');
+        }
         $datos = $this->validar($request);
 
         DB::transaction(function () use ($orden, $datos) {
@@ -65,7 +70,7 @@ class OrdenCompraController extends Controller
         if ($orden->estado !== 'pedida') {
             return back()->with('error', 'Esta orden ya fue recibida o cancelada.');
         }
-        $datos = $request->validate(['fecha_recepcion' => 'required|date']);
+        $datos = $request->validate(['fecha_recepcion' => ['required', 'date', FechaRazonable::hastaHoy()]]);
 
         DB::transaction(function () use ($orden, $datos) {
             foreach ($orden->items()->with('materiaPrima')->get() as $item) {
@@ -99,7 +104,7 @@ class OrdenCompraController extends Controller
             return back()->with('error', 'Esta orden está cancelada o ya fue pagada.');
         }
         $datos = $request->validate([
-            'pagada_at' => 'required|date',
+            'pagada_at' => ['required', 'date', FechaRazonable::hastaHoy()],
             'metodo_pago' => ['required', Rule::in(Pago::METODOS)],
         ]);
 
@@ -112,6 +117,9 @@ class OrdenCompraController extends Controller
     {
         if ($orden->estado !== 'pedida') {
             return back()->with('error', 'Solo se pueden cancelar órdenes que aún no se reciben.');
+        }
+        if ($orden->pagada_at) {
+            return back()->with('error', 'Esta orden ya fue pagada; no se puede cancelar. Recíbela o gestiona la devolución con el proveedor.');
         }
         $orden->update(['estado' => 'cancelada']);
 
@@ -132,14 +140,14 @@ class OrdenCompraController extends Controller
     {
         $datos = $request->validate([
             'proveedor_id' => 'required|exists:proveedores,id',
-            'fecha' => 'required|date',
-            'fecha_esperada' => 'nullable|date|after_or_equal:fecha',
+            'fecha' => ['required', 'date', FechaRazonable::hastaHoy()],
+            'fecha_esperada' => ['nullable', 'date', 'after_or_equal:fecha', FechaRazonable::hasta('+3 years')],
             'notas' => 'nullable|string|max:1000',
             'items' => 'required|array|min:1',
             'items.*.materia_prima_id' => 'required|exists:materia_primas,id',
-            'items.*.cantidad' => 'required|numeric|gt:0',
-            'items.*.costo_unitario' => 'required|numeric|min:0',
-            'items.*.fecha_vencimiento' => 'nullable|date',
+            'items.*.cantidad' => 'required|numeric|gt:0|max:9999999',
+            'items.*.costo_unitario' => 'required|numeric|min:0|max:9999999',
+            'items.*.fecha_vencimiento' => ['nullable', 'date', FechaRazonable::hasta('+20 years')],
         ], [
             'items.required' => 'Agrega al menos una materia prima.',
             'items.*.materia_prima_id.required' => 'Selecciona la materia prima en cada línea.',
@@ -153,6 +161,10 @@ class OrdenCompraController extends Controller
             'costo_unitario' => $g[0]['costo_unitario'],
             'fecha_vencimiento' => $g[0]['fecha_vencimiento'] ?? null,
         ])->values()->all();
+
+        if ($this->total($datos['items']) > 9999999999.99) {
+            throw ValidationException::withMessages(['items' => 'El total de la orden es demasiado grande. Revisa cantidades y costos.']);
+        }
 
         return $datos;
     }

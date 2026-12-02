@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Rules\FechaRazonable;
 use App\Models\Cupon;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -54,10 +55,10 @@ class CuponController extends Controller
             'descripcion' => 'nullable|string|max:255',
             'tipo' => ['required', Rule::in(['porcentaje', 'monto'])],
             'valor' => ['required', 'numeric', 'gt:0', $tipo === 'porcentaje' ? 'max:100' : 'max:99999999'],
-            'monto_minimo' => 'nullable|numeric|min:0',
-            'usos_maximos' => 'nullable|integer|min:1',
-            'vigente_desde' => 'nullable|date',
-            'vigente_hasta' => 'nullable|date|after_or_equal:vigente_desde',
+            'monto_minimo' => 'nullable|numeric|min:0|max:99999999',
+            'usos_maximos' => 'nullable|integer|min:1|max:1000000',
+            'vigente_desde' => ['nullable', 'date', FechaRazonable::hasta('+10 years')],
+            'vigente_hasta' => ['nullable', 'date', 'after_or_equal:vigente_desde', FechaRazonable::hasta('+10 years')],
             'activo' => 'boolean',
         ], [
             'codigo.regex' => 'El código solo puede tener letras, números, guion y guion bajo.',

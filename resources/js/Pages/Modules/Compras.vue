@@ -281,7 +281,7 @@ const chartOptions = {
                           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" />
                         </svg>
                       </button>
-                      <button type="button" title="Eliminar" @click="deleteCompra(compra)" class="w-4 mr-2 transform hover:text-red-500 hover:scale-110">
+                      <button v-if="!compra.orden_compra_id" type="button" title="Eliminar" @click="deleteCompra(compra)" class="w-4 mr-2 transform hover:text-red-500 hover:scale-110">
                         <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
                         </svg>
@@ -345,7 +345,7 @@ const chartOptions = {
 
           <div class="mb-4">
             <JetInputLabel for="materia_prima_id" value="Materia prima *" />
-            <select id="materia_prima_id" v-model="form.materia_prima_id" class="mt-1 block w-full border-gray-300 focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50 rounded-md shadow-sm" :disabled="isViewMode" required>
+            <select id="materia_prima_id" v-model="form.materia_prima_id" class="mt-1 block w-full border-gray-300 focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50 rounded-md shadow-sm" :disabled="isViewMode || !!editingCompra?.orden_compra_id" required>
               <option value="" disabled>Selecciona una materia prima</option>
               <option v-for="materiaPrima in materiasPrimas" :key="materiaPrima.id" :value="materiaPrima.id">
                 {{ materiaPrima.nombre }} ({{ materiaPrima.unidadMedida }})
@@ -361,13 +361,13 @@ const chartOptions = {
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-4">
             <div>
               <JetInputLabel for="cantidad" :value="`Cantidad${materiaSeleccionada ? ` (${materiaSeleccionada.unidadMedida})` : ''} *`" />
-              <input id="cantidad" v-model="form.cantidad" type="number" step="0.01" :min="form.tipoTransaccion === 'compra' ? 0.01 : undefined" class="mt-1 block w-full border-gray-300 focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50 rounded-md shadow-sm" :disabled="isViewMode" required />
+              <input id="cantidad" v-model="form.cantidad" type="number" step="0.01" :min="form.tipoTransaccion === 'compra' ? 0.01 : undefined" class="mt-1 block w-full border-gray-300 focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50 rounded-md shadow-sm" :disabled="isViewMode || !!editingCompra?.orden_compra_id" required />
               <p v-if="form.tipoTransaccion === 'ajuste' && !isViewMode" class="mt-1 text-xs text-gray-500">Usa un número negativo para restar (merma).</p>
               <JetInputError :message="form.errors.cantidad" class="mt-2" />
             </div>
             <div>
               <JetInputLabel for="monto" value="Monto total (Q) *" />
-              <input id="monto" v-model="form.monto" type="number" step="0.01" min="0" class="mt-1 block w-full border-gray-300 focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50 rounded-md shadow-sm" :disabled="isViewMode" required />
+              <input id="monto" v-model="form.monto" type="number" step="0.01" min="0" class="mt-1 block w-full border-gray-300 focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50 rounded-md shadow-sm" :disabled="isViewMode || !!editingCompra?.orden_compra_id" required />
               <button v-if="!isViewMode && montoSugerido > 0" type="button" class="mt-1 text-xs text-indigo-600 hover:text-indigo-900" @click="form.monto = montoSugerido.toFixed(2)">
                 Usar {{ formatoMoneda(montoSugerido) }} (cantidad × costo unitario)
               </button>
@@ -416,6 +416,8 @@ const chartOptions = {
               <JetInputError :message="form.errors.fecha_vencimiento" class="mt-2" />
             </div>
           </div>
+
+          <p v-if="editingCompra?.orden_compra_id" class="mb-3 text-xs text-amber-700">Esta compra viene de la orden {{ editingCompra.descripcion }}: no se pueden cambiar la materia prima, la cantidad ni el monto. Para corregir una diferencia registra un ajuste de inventario.</p>
 
           <div v-if="editingCompra" class="mb-4 text-sm text-gray-600">
             <p><strong>Fecha de creación:</strong> {{ formatoFechaHora(editingCompra.created_at) }}</p>

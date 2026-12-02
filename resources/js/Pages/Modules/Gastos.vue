@@ -33,7 +33,7 @@ const columnas = [
 ];
 
 const campos = computed(() => [
-    { clave: 'fecha', etiqueta: 'Fecha', tipo: 'date', requerido: true },
+    { clave: 'fecha', etiqueta: 'Fecha', tipo: 'date', requerido: true, max: hoyISO() },
     { clave: 'categoria', etiqueta: 'Categoría', tipo: 'select', requerido: true, opciones: props.categorias.map((c) => ({ valor: c, etiqueta: c })) },
     { clave: 'descripcion', etiqueta: 'Descripción', requerido: true, completo: true, placeholder: 'Ej.: recibo de luz de noviembre' },
     { clave: 'monto', etiqueta: 'Monto (Q)', tipo: 'number', paso: 0.01, min: 0.01, requerido: true },

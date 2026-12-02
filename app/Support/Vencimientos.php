@@ -35,7 +35,7 @@ class Vencimientos
                 if ($restante <= 0) break;
                 $enExistencia = min($restante, $p->cantidad);
                 $restante -= $enExistencia;
-                $lotes[] = self::fila('producto', $producto->nombre, $p->lote, $p->fecha, $p->fecha_vencimiento, $enExistencia, $p->cantidad, 'unidades');
+                $lotes[] = self::fila('producto', $producto->nombre, $p->lote, $p->fecha, $p->fecha_vencimiento, $enExistencia, $p->cantidad, 'unidad');
             }
             if ($restante > 0) {
                 $sinLote[] = ['producto' => $producto->nombre, 'cantidad' => $restante];

@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Rules\FechaRazonable;
 use App\Models\Compra;
 use App\Models\Conteo;
 use App\Models\MateriaPrima;
@@ -25,7 +26,7 @@ class ConteoController extends Controller
     {
         $datos = $request->validate([
             'tipo' => ['required', Rule::in(['producto', 'materia_prima'])],
-            'fecha' => 'required|date',
+            'fecha' => ['required', 'date', FechaRazonable::hastaHoy()],
             'notas' => 'nullable|string|max:1000',
         ]);
 
@@ -61,7 +62,7 @@ class ConteoController extends Controller
         $datos = $request->validate([
             'items' => 'required|array',
             'items.*.id' => 'required|integer',
-            'items.*.cantidad_contada' => 'nullable|numeric|min:0',
+            'items.*.cantidad_contada' => 'nullable|numeric|min:0|max:99999999',
         ]);
 
         foreach ($datos['items'] as $i) {
@@ -92,17 +93,20 @@ class ConteoController extends Controller
                 } else {
                     $m = MateriaPrima::lockForUpdate()->find($item->item_id);
                     if (! $m) continue;
-                    $m->update(['cantidadDisponible' => max(0, round($m->cantidadDisponible + $diferencia, 2))]);
-                    // Queda registrado como ajuste en Compras.
+                    $nuevo = max(0, round($m->cantidadDisponible + $diferencia, 2));
+                    $aplicado = round($nuevo - $m->cantidadDisponible, 2); // lo que realmente cambió (nunca deja negativo)
+                    $m->update(['cantidadDisponible' => $nuevo]);
+                    if ($aplicado == 0) continue;
+                    // Queda registrado como ajuste en Compras, por la cantidad realmente aplicada.
                     Compra::create([
                         'tipoTransaccion' => 'ajuste',
-                        'monto' => round(abs($diferencia) * $m->costoUnitario, 2),
+                        'monto' => round(abs($aplicado) * $m->costoUnitario, 2),
                         'descripcion' => "Conteo físico #{$conteo->id}",
                         'fecha' => $conteo->fecha->toDateString(),
                         'categoria' => 'Inventario',
                         'usuario_id' => auth()->id(),
                         'materia_prima_id' => $m->id,
-                        'cantidad' => $diferencia,
+                        'cantidad' => $aplicado,
                     ]);
                 }
             }

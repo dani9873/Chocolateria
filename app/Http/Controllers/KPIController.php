@@ -22,6 +22,17 @@ use Illuminate\Support\Facades\DB;
  */
 class KPIController extends Controller
 {
+    /**
+     * Costo de materia prima de UNA unidad vendida: el guardado en la línea al vender (para que un alza posterior
+     * de insumos no cambie el margen de meses pasados) y, si la línea no lo tiene, el costo actual de la receta.
+     */
+    public const COSTO_MATERIA_SQL = 'COALESCE(venta_producto.costo_materia, (SELECT SUM(pm.cantidad_por_unidad * mp.costoUnitario)
+        FROM producto_materia_prima pm JOIN materia_primas mp ON mp.id = pm.idmateriaPrima
+        WHERE pm.idProducto = venta_producto.idProducto), 0)';
+
+    /** Mano de obra y gastos de UNA unidad vendida (guardados en la línea, o el valor actual del producto). */
+    public const COSTO_ADICIONAL_SQL = 'COALESCE(venta_producto.costo_adicional, productos.costo_adicional, 0)';
+
     public function getKPIData(Request $request)
     {
         $request->validate([
@@ -46,7 +57,7 @@ class KPIController extends Controller
 
         // Mano de obra y gastos por unidad de lo vendido, y gastos de operación (alquiler, sueldos, luz...).
         $costoAdicional = round((float) $this->lineasVendidas($inicio, $fin)
-            ->sum(DB::raw('venta_producto.cantidad * productos.costo_adicional')), 2);
+            ->sum(DB::raw('venta_producto.cantidad * ' . self::COSTO_ADICIONAL_SQL)), 2);
         $gastosOperacion = round((float) Gasto::whereBetween('fecha', [$inicio->toDateString(), $fin->toDateString()])->sum('monto'), 2);
         $utilidadOperativa = round($totalVentas - $costoMateriaPrima['costo'] - $costoAdicional - $gastosOperacion, 2);
 
@@ -76,7 +87,7 @@ class KPIController extends Controller
             'productosMasVendidos' => $this->productosMasVendidos($inicio, $fin),
             'estadosVentas' => $this->distribucionEstados($inicio, $fin),
             'clientes' => $clientes,
-            'inventario' => $this->kpisInventario($totalVentas),
+            'inventario' => $this->kpisInventario($costoMateriaPrima['costo'] + $costoAdicional),
             'finanzas' => [
                 'cuentasPorCobrar' => $this->cuentasPorCobrar(),
                 'costoAdicional' => $costoAdicional,
@@ -235,9 +246,13 @@ class KPIController extends Controller
         ];
     }
 
-    private function kpisInventario(float $ingresosPeriodo): array
+    private function kpisInventario(float $costoVendido): array
     {
-        $valorInventario = (float) Producto::sum(DB::raw('cantidadDisponible * precio'));
+        // El inventario se valora a COSTO: productos terminados (receta + mano de obra) y materias primas.
+        $valorProductos = (float) Producto::with('materiasPrimas')->get()
+            ->sum(fn ($p) => $p->cantidadDisponible * ($p->costoReceta() + $p->costo_adicional));
+        $valorMaterias = (float) MateriaPrima::sum(DB::raw('cantidadDisponible * costoUnitario'));
+        $valorInventario = $valorProductos + $valorMaterias;
         $unidadesEnStock = (int) Producto::sum('cantidadDisponible');
 
         $hace30 = Carbon::now()->subDays(29)->startOfDay();
@@ -255,9 +270,11 @@ class KPIController extends Controller
 
         return [
             'valorInventario' => round($valorInventario, 2),
+            'valorProductos' => round($valorProductos, 2),
+            'valorMaterias' => round($valorMaterias, 2),
             'unidadesEnStock' => $unidadesEnStock,
-            // Cuántas veces "se vendió" el valor del inventario actual durante el período.
-            'rotacion' => $valorInventario > 0 ? round($ingresosPeriodo / $valorInventario, 2) : null,
+            // Rotación: costo de lo vendido en el período ÷ valor del inventario a costo.
+            'rotacion' => $valorInventario > 0 ? round($costoVendido / $valorInventario, 2) : null,
             // Con el ritmo de venta de los últimos 30 días, cuántos días alcanza el stock.
             'diasInventarioRestante' => $unidadesVendidas30 > 0
                 ? (int) floor($unidadesEnStock / ($unidadesVendidas30 / 30))
@@ -275,9 +292,7 @@ class KPIController extends Controller
     private function costoMateriaPrima(Carbon $inicio, Carbon $fin): array
     {
         $costo = (float) $this->lineasVendidas($inicio, $fin)
-            ->join('producto_materia_prima', 'producto_materia_prima.idProducto', '=', 'productos.id')
-            ->join('materia_primas', 'materia_primas.id', '=', 'producto_materia_prima.idmateriaPrima')
-            ->sum(DB::raw('venta_producto.cantidad * producto_materia_prima.cantidad_por_unidad * materia_primas.costoUnitario'));
+            ->sum(DB::raw('venta_producto.cantidad * ' . self::COSTO_MATERIA_SQL));
 
         // Productos vendidos sin receta: su costo cuenta como 0 y el margen sale inflado.
         $sinReceta = $this->lineasVendidas($inicio, $fin)

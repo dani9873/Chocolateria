@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Rules\FechaRazonable;
 use App\Models\MateriaPrima;
 use App\Models\Produccion;
 use App\Models\Producto;
@@ -34,9 +35,9 @@ class ProduccionController extends Controller
         $datos = $request->validate([
             'producto_id' => 'required|exists:productos,id',
             'cantidad' => 'required|integer|min:1|max:1000000',
-            'fecha' => 'required|date',
+            'fecha' => ['required', 'date', FechaRazonable::hastaHoy()],
             'lote' => 'nullable|string|max:40',
-            'fecha_vencimiento' => 'nullable|date|after_or_equal:fecha',
+            'fecha_vencimiento' => ['nullable', 'date', 'after_or_equal:fecha', FechaRazonable::hasta('+20 years')],
             'notas' => 'nullable|string|max:1000',
         ], ['fecha_vencimiento.after_or_equal' => 'El vencimiento no puede ser anterior a la fecha de producción.']);
 
