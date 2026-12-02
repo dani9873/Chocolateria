@@ -6,15 +6,16 @@ use App\Models\MateriaPrima;
 use App\Models\Producto;
 use App\Models\Compra;
 use Illuminate\Http\Request;
-use Inertia\Inertia;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
+use Inertia\Inertia;
 
 class MateriaPrimaController extends Controller
 {
     public function index()
     {
-        $materiasPrimas = MateriaPrima::with(['productos'])->get();
-        $productos = Producto::all();
+        $materiasPrimas = MateriaPrima::with(['productos'])->withCount('compras')->orderBy('nombre')->get();
+        $productos = Producto::orderBy('nombre')->get();
 
         return Inertia::render('Modules/MateriasPrimas', [
             'materiasPrimas' => $materiasPrimas,
@@ -24,36 +25,33 @@ class MateriaPrimaController extends Controller
 
     public function store(Request $request)
     {
-        $validated = $request->validate([
-            'nombre' => 'required|string|max:255',
-            'cantidadDisponible' => 'required|numeric|min:0',
-            'unidadMedida' => 'required|string|max:50',
-            'costoUnitario' => 'required|numeric|min:0',
-        ]);
-
+        $validated = $request->validate($this->rules());
         MateriaPrima::create($validated);
 
-        return redirect()->back()->with('success', 'Materia prima creada exitosamente.');
+        return redirect()->route('materiasPrimas.index')->with('success', 'Materia prima creada exitosamente.');
     }
 
     public function update(Request $request, $id)
     {
-        $request->validate([
-            'nombre' => 'required|string|max:255',
-            'cantidadDisponible' => 'required|numeric|min:0',
-            'unidadMedida' => 'required|string|max:50',
-            'costoUnitario' => 'required|numeric|min:0',
-        ]);
-
-        $materiaPrima = MateriaPrima::findOrFail($id);
-        $materiaPrima->update($request->all());
+        $validated = $request->validate($this->rules());
+        MateriaPrima::findOrFail($id)->update($validated);
 
         return redirect()->route('materiasPrimas.index')->with('success', 'Materia prima actualizada exitosamente.');
     }
 
     public function destroy($id)
     {
-        MateriaPrima::destroy($id);
+        $materiaPrima = MateriaPrima::withCount('compras')->findOrFail($id);
+
+        // compras borra en cascada: se perdería el historial de gastos del dashboard.
+        if ($materiaPrima->compras_count > 0) {
+            return redirect()->route('materiasPrimas.index')->with(
+                'error',
+                "No se puede eliminar {$materiaPrima->nombre}: tiene {$materiaPrima->compras_count} compra(s) o ajuste(s) registrados."
+            );
+        }
+
+        $materiaPrima->delete();
 
         return redirect()->route('materiasPrimas.index')->with('success', 'Materia prima eliminada exitosamente.');
     }
@@ -62,31 +60,37 @@ class MateriaPrimaController extends Controller
     {
         $validated = $request->validate([
             'materia_prima_id' => 'required|exists:materia_primas,id',
-            'cantidad' => 'required|numeric',
+            'cantidad' => 'required|numeric|gt:0',
             'tipo' => 'required|in:incremento,decremento',
         ]);
 
-        $materiaPrima = MateriaPrima::findOrFail($validated['materia_prima_id']);
+        DB::transaction(function () use ($validated) {
+            $materiaPrima = MateriaPrima::lockForUpdate()->findOrFail($validated['materia_prima_id']);
+            $anterior = $materiaPrima->cantidadDisponible;
 
-        if ($validated['tipo'] === 'incremento') {
-            $materiaPrima->cantidadDisponible += $validated['cantidad'];
-        } else {
-            $materiaPrima->cantidadDisponible = max(0, $materiaPrima->cantidadDisponible - $validated['cantidad']);
-        }
+            if ($validated['tipo'] === 'incremento') {
+                $materiaPrima->cantidadDisponible = $anterior + $validated['cantidad'];
+            } else {
+                $materiaPrima->cantidadDisponible = max(0, $anterior - $validated['cantidad']);
+            }
+            $materiaPrima->save();
 
-        $materiaPrima->save();
+            // Se guarda el cambio real (con signo) para que eliminar el ajuste lo revierta exactamente.
+            $delta = round($materiaPrima->cantidadDisponible - $anterior, 2);
 
-        Compra::create([
-            'tipoTransaccion' => $validated['tipo'],
-            'monto' => $validated['cantidad'] * $materiaPrima->costoUnitario,
-            'descripcion' => "Ajuste de inventario: {$validated['tipo']} de {$validated['cantidad']} {$materiaPrima->unidadMedida}",
-            'fecha' => now(),
-            'categoria' => 'Inventario',
-            'usuario_id' => Auth::id(),
-            'materia_prima_id' => $materiaPrima->id,
-        ]);
+            Compra::create([
+                'tipoTransaccion' => 'ajuste',
+                'monto' => abs($delta) * $materiaPrima->costoUnitario,
+                'descripcion' => "Ajuste de inventario: {$validated['tipo']} de " . abs($delta) . " {$materiaPrima->unidadMedida}",
+                'fecha' => now()->toDateString(),
+                'categoria' => 'Inventario',
+                'usuario_id' => Auth::id(),
+                'materia_prima_id' => $materiaPrima->id,
+                'cantidad' => $delta,
+            ]);
+        });
 
-        return redirect()->back()->with('success', 'Inventario actualizado exitosamente.');
+        return redirect()->route('materiasPrimas.index')->with('success', 'Inventario actualizado exitosamente.');
     }
 
     public function addProductRelation(Request $request)
@@ -94,23 +98,31 @@ class MateriaPrimaController extends Controller
         $validated = $request->validate([
             'materia_prima_id' => 'required|exists:materia_primas,id',
             'producto_id' => 'required|exists:productos,id',
-            'cantidad_por_unidad' => 'required|numeric|min:0',
+            'cantidad_por_unidad' => 'required|numeric|gt:0',
         ]);
 
-        $materiaPrima = MateriaPrima::findOrFail($validated['materia_prima_id']);
-        $producto = Producto::findOrFail($validated['producto_id']);
-
-        $materiaPrima->productos()->syncWithoutDetaching([
-            $producto->id => ['cantidad_por_unidad' => $validated['cantidad_por_unidad']]
+        MateriaPrima::findOrFail($validated['materia_prima_id'])->productos()->syncWithoutDetaching([
+            $validated['producto_id'] => ['cantidad_por_unidad' => $validated['cantidad_por_unidad']],
         ]);
 
-        return redirect()->back()->with('success', 'Relación con producto agregada exitosamente.');
+        return redirect()->route('materiasPrimas.index')->with('success', 'Relación con producto guardada.');
     }
 
     public function removeProductRelation(MateriaPrima $materiaPrima, Producto $producto)
     {
         $materiaPrima->productos()->detach($producto->id);
 
-        return redirect()->back()->with('success', 'Relación con producto eliminada exitosamente.');
+        return redirect()->route('materiasPrimas.index')->with('success', 'Relación con producto eliminada.');
+    }
+
+    private function rules(): array
+    {
+        return [
+            'nombre' => 'required|string|max:255',
+            'cantidadDisponible' => 'required|numeric|min:0',
+            'unidadMedida' => 'required|string|max:50',
+            'costoUnitario' => 'required|numeric|min:0',
+            'stock_minimo' => 'required|numeric|min:0',
+        ];
     }
 }

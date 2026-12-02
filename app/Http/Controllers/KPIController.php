@@ -2,277 +2,340 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\Venta;
 use App\Models\Cliente;
-use App\Models\Producto;
-use App\Models\MateriaPrima;
 use App\Models\Compra;
-use App\Models\User;
-use Illuminate\Support\Carbon;
+use App\Models\MateriaPrima;
+use App\Models\Producto;
+use App\Models\Venta;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 
+/**
+ * KPIs del dashboard.
+ *
+ * Convención: cuando un indicador no se puede calcular (por ejemplo, un porcentaje sin base
+ * de comparación) se devuelve null, y el dashboard lo muestra como "Sin datos" en lugar de un 0
+ * o un 100% engañoso. Las ventas canceladas o reembolsadas nunca cuentan como ingreso.
+ */
 class KPIController extends Controller
 {
     public function getKPIData(Request $request)
     {
-        $periodo = $request->input('periodo', 'mensual');
-        $fechaInicio = $request->input('fecha_inicio') ? Carbon::parse($request->input('fecha_inicio')) : Carbon::now()->startOfMonth();
-        $fechaFin = $request->input('fecha_fin') ? Carbon::parse($request->input('fecha_fin')) : Carbon::now();
+        $request->validate([
+            'periodo' => 'nullable|in:diario,semanal,mensual,anual,personalizado',
+            'fecha_inicio' => 'nullable|date',
+            'fecha_fin' => 'nullable|date|after_or_equal:fecha_inicio',
+        ], [
+            'fecha_fin.after_or_equal' => 'La fecha fin debe ser igual o posterior a la fecha inicio.',
+        ]);
 
-        $ventasTotales = $this->calcularVentasTotales($fechaInicio, $fechaFin);
-        $crecimientoVentas = $this->calcularCrecimientoVentas($fechaInicio, $fechaFin);
-        $ticketPromedio = $this->calcularTicketPromedio($fechaInicio, $fechaFin);
-        $productosMasVendidos = $this->obtenerProductosMasVendidos($fechaInicio, $fechaFin);
+        [$inicio, $fin, $periodo] = $this->resolverRango($request);
+        $dias = (int) $inicio->diffInDays($fin) + 1;
+        [$inicioAnterior, $finAnterior] = $this->rangoAnterior($inicio, $fin, $periodo, $dias);
 
-        $clientesActivos = $this->contarClientesActivos($fechaInicio, $fechaFin);
-        $clientesInactivos = $this->contarClientesInactivos($fechaInicio, $fechaFin);
-        $frecuenciaCompra = $this->calcularFrecuenciaCompra($fechaInicio, $fechaFin);
-        $retencionClientes = $this->calcularRetencionClientes($fechaInicio, $fechaFin);
+        $ventasPeriodo = $this->ventasValidas($inicio, $fin)->get(['id', 'fecha', 'total', 'cliente_id', 'usuario_id']);
+        $totalVentas = round($ventasPeriodo->sum('total'), 2);
+        $cantidadVentas = $ventasPeriodo->count();
+        $totalAnterior = round($this->ventasValidas($inicioAnterior, $finAnterior)->sum('total'), 2);
 
-        $rotacionInventario = $this->calcularRotacionInventario($fechaInicio, $fechaFin);
-        $alertasStockBajo = $this->obtenerAlertasStockBajo();
-        $diasInventarioRestante = $this->calcularDiasInventarioRestante();
-
-        $ingresosBrutos = $ventasTotales;
-        $ingresosNetos = $this->calcularIngresosNetos($fechaInicio, $fechaFin);
-        $margenesGanancia = $this->calcularMargenesGanancia($fechaInicio, $fechaFin);
-        $gastosMateriaPrima = $this->calcularGastosMateriaPrima($fechaInicio, $fechaFin);
-
-        $tiempoPromedioVentas = $this->calcularTiempoPromedioVentas($fechaInicio, $fechaFin);
-        $tiempoReposicionInventario = $this->calcularTiempoReposicionInventario($fechaInicio, $fechaFin);
-        $eficienciaUsuarios = $this->calcularEficienciaUsuarios($fechaInicio, $fechaFin);
-
-        $ventasPorMes = $this->obtenerVentasPorMes($fechaInicio, $fechaFin);
+        $costoMateriaPrima = $this->costoMateriaPrima($inicio, $fin);
+        $clientes = $this->kpisClientes($ventasPeriodo, $inicio, $fin, $dias);
 
         return response()->json([
-            'ventasTotales' => $ventasTotales,
-            'crecimientoVentas' => $crecimientoVentas,
-            'ticketPromedio' => $ticketPromedio,
-            'productosMasVendidos' => $productosMasVendidos,
-            'clientesActivos' => $clientesActivos,
-            'clientesInactivos' => $clientesInactivos,
-            'frecuenciaCompra' => $frecuenciaCompra,
-            'retencionClientes' => $retencionClientes,
-            'rotacionInventario' => $rotacionInventario,
-            'alertasStockBajo' => $alertasStockBajo,
-            'diasInventarioRestante' => $diasInventarioRestante,
-            'ingresosBrutos' => $ingresosBrutos,
-            'ingresosNetos' => $ingresosNetos,
-            'margenesGanancia' => $margenesGanancia,
-            'gastosMateriaPrima' => $gastosMateriaPrima,
-            'tiempoPromedioVentas' => $tiempoPromedioVentas,
-            'tiempoReposicionInventario' => $tiempoReposicionInventario,
-            'eficienciaUsuarios' => $eficienciaUsuarios,
-            'ventasPorMes' => $ventasPorMes,
+            'rango' => [
+                'periodo' => $periodo,
+                'inicio' => $inicio->toDateString(),
+                'fin' => $fin->toDateString(),
+                'dias' => $dias,
+                'inicioAnterior' => $inicioAnterior->toDateString(),
+                'finAnterior' => $finAnterior->toDateString(),
+            ],
+            'resumen' => [
+                'hayVentasRegistradas' => Venta::exists(),
+                'totalClientes' => Cliente::count(),
+                'totalProductos' => Producto::count(),
+            ],
+            'ventas' => [
+                'total' => $totalVentas,
+                'cantidad' => $cantidadVentas,
+                'totalAnterior' => $totalAnterior,
+                'crecimiento' => $totalAnterior > 0
+                    ? round(($totalVentas - $totalAnterior) / $totalAnterior * 100, 2)
+                    : null,
+                'ticketPromedio' => $cantidadVentas > 0 ? round($totalVentas / $cantidadVentas, 2) : null,
+            ],
+            'productosMasVendidos' => $this->productosMasVendidos($inicio, $fin),
+            'estadosVentas' => $this->distribucionEstados($inicio, $fin),
+            'clientes' => $clientes,
+            'inventario' => $this->kpisInventario($totalVentas),
+            'finanzas' => [
+                'ingresosBrutos' => $totalVentas,
+                'costoMateriaPrima' => $costoMateriaPrima['costo'],
+                'productosSinReceta' => $costoMateriaPrima['productosSinReceta'],
+                'ingresosNetos' => round($totalVentas - $costoMateriaPrima['costo'], 2),
+                'margen' => $totalVentas > 0
+                    ? round(($totalVentas - $costoMateriaPrima['costo']) / $totalVentas * 100, 2)
+                    : null,
+                'gastosMateriaPrima' => round(
+                    Compra::where('tipoTransaccion', 'compra')
+                        ->whereBetween('fecha', [$inicio, $fin])
+                        ->sum('monto'),
+                    2
+                ),
+            ],
+            'eficiencia' => [
+                'tiempoProcesamientoHoras' => $this->tiempoProcesamientoVentas($inicio, $fin),
+                'tiempoReposicionDias' => $this->tiempoReposicion($inicio, $fin),
+                'ventasPorUsuario' => $cantidadVentas > 0
+                    ? round($cantidadVentas / $ventasPeriodo->pluck('usuario_id')->unique()->count(), 2)
+                    : null,
+            ],
+            'serie' => $this->serieVentas($ventasPeriodo, $inicio, $fin, $dias),
         ]);
     }
 
-    private function calcularVentasTotales($fechaInicio, $fechaFin)
+    /**
+     * Fechas explícitas tienen prioridad; si no, el rango sale del período elegido.
+     */
+    private function resolverRango(Request $request): array
     {
-        return Venta::whereBetween('fecha', [$fechaInicio, $fechaFin])->sum('total');
-    }
+        $hoy = Carbon::now();
 
-    private function calcularCrecimientoVentas($fechaInicio, $fechaFin)
-    {
-        $ventasActuales = $this->calcularVentasTotales($fechaInicio, $fechaFin);
-        $periodoAnterior = [
-            $fechaInicio->copy()->subMonth(),
-            $fechaFin->copy()->subMonth()
-        ];
-        $ventasAnteriores = $this->calcularVentasTotales($periodoAnterior[0], $periodoAnterior[1]);
-
-        if ($ventasAnteriores == 0) {
-            return 100;
+        if ($request->filled('fecha_inicio') && $request->filled('fecha_fin')) {
+            return [
+                Carbon::parse($request->fecha_inicio)->startOfDay(),
+                Carbon::parse($request->fecha_fin)->endOfDay(),
+                'personalizado',
+            ];
         }
 
-        return (($ventasActuales - $ventasAnteriores) / $ventasAnteriores) * 100;
+        $periodo = $request->input('periodo', 'mensual');
+        $inicio = match ($periodo) {
+            'diario' => $hoy->copy()->startOfDay(),
+            'semanal' => $hoy->copy()->subDays(6)->startOfDay(),
+            'anual' => $hoy->copy()->startOfYear(),
+            default => $hoy->copy()->startOfMonth(),
+        };
+
+        return [$inicio, $hoy->copy()->endOfDay(), $periodo === 'personalizado' ? 'mensual' : $periodo];
     }
 
-    private function calcularTicketPromedio($fechaInicio, $fechaFin)
+    /**
+     * Período de comparación. "Este mes" y "Este año" se comparan contra el mismo tramo
+     * del mes/año anterior (1–15 nov vs. 1–15 dic); los demás, contra los días inmediatamente previos.
+     */
+    private function rangoAnterior(Carbon $inicio, Carbon $fin, string $periodo, int $dias): array
     {
-        $ventasTotales = $this->calcularVentasTotales($fechaInicio, $fechaFin);
-        $numeroTransacciones = Venta::whereBetween('fecha', [$fechaInicio, $fechaFin])->count();
-
-        if ($numeroTransacciones == 0) {
-            return 0;
+        if ($periodo === 'mensual') {
+            return [$inicio->copy()->subMonthNoOverflow(), $fin->copy()->subMonthNoOverflow()];
+        }
+        if ($periodo === 'anual') {
+            return [$inicio->copy()->subYearNoOverflow(), $fin->copy()->subYearNoOverflow()];
         }
 
-        return $ventasTotales / $numeroTransacciones;
+        $finAnterior = $inicio->copy()->subDay()->endOfDay();
+        return [$finAnterior->copy()->subDays($dias - 1)->startOfDay(), $finAnterior];
     }
 
-    private function obtenerProductosMasVendidos($fechaInicio, $fechaFin)
+    private function ventasValidas(Carbon $inicio, Carbon $fin)
     {
-        return DB::table('productos')
-            ->join('venta_producto', 'productos.id', '=', 'venta_producto.idProducto')
-            ->join('ventas', 'ventas.id', '=', 'venta_producto.idventa')
-            ->whereBetween('ventas.fecha', [$fechaInicio, $fechaFin])
-            ->select('productos.nombre', DB::raw('SUM(venta_producto.cantidad) as cantidadVendida'))
-            ->groupBy('productos.id', 'productos.nombre')
-            ->orderByDesc('cantidadVendida')
-            ->limit(5)
-            ->get();
+        return Venta::validas()->whereBetween('fecha', [$inicio->toDateString(), $fin->toDateString()]);
     }
 
-    private function contarClientesActivos($fechaInicio, $fechaFin)
-    {
-        return Cliente::whereHas('ventas', function ($query) use ($fechaInicio, $fechaFin) {
-            $query->whereBetween('fecha', [$fechaInicio, $fechaFin]);
-        })->count();
-    }
-
-    private function contarClientesInactivos($fechaInicio, $fechaFin)
-    {
-        $totalClientes = Cliente::count();
-        $clientesActivos = $this->contarClientesActivos($fechaInicio, $fechaFin);
-        return $totalClientes - $clientesActivos;
-    }
-
-    private function calcularFrecuenciaCompra($fechaInicio, $fechaFin)
-    {
-        $diasPeriodo = $fechaFin->diffInDays($fechaInicio) + 1;
-        $totalVentas = Venta::whereBetween('fecha', [$fechaInicio, $fechaFin])->count();
-        $clientesActivos = $this->contarClientesActivos($fechaInicio, $fechaFin);
-
-        if ($clientesActivos == 0) {
-            return 0;
-        }
-
-        return $diasPeriodo / ($totalVentas / $clientesActivos);
-    }
-
-    private function calcularRetencionClientes($fechaInicio, $fechaFin)
-    {
-        $clientesPeriodoAnterior = Cliente::whereHas('ventas', function ($query) use ($fechaInicio) {
-            $query->where('fecha', '<', $fechaInicio);
-        })->pluck('id');
-
-        $clientesRetenidos = Cliente::whereIn('id', $clientesPeriodoAnterior)
-            ->whereHas('ventas', function ($query) use ($fechaInicio, $fechaFin) {
-                $query->whereBetween('fecha', [$fechaInicio, $fechaFin]);
-            })->count();
-
-        if ($clientesPeriodoAnterior->count() == 0) {
-            return 0;
-        }
-
-        return ($clientesRetenidos / $clientesPeriodoAnterior->count()) * 100;
-    }
-
-    private function calcularRotacionInventario($fechaInicio, $fechaFin)
-    {
-        $costoVentas = DB::table('venta_producto')
-            ->join('ventas', 'venta_producto.idventa', '=', 'ventas.id')
-            ->join('productos', 'venta_producto.idProducto', '=', 'productos.id')
-            ->whereBetween('ventas.fecha', [$fechaInicio, $fechaFin])
-            ->sum(DB::raw('venta_producto.cantidad * productos.precio'));
-
-        $inventarioPromedio = Producto::avg('cantidadDisponible') * Producto::avg('precio');
-
-        if ($inventarioPromedio == 0) {
-            return 0;
-        }
-
-        return $costoVentas / $inventarioPromedio;
-    }
-
-    private function obtenerAlertasStockBajo()
-    {
-        return Producto::whereRaw('cantidadDisponible <= stock_minimo')->count();
-    }
-
-    private function calcularDiasInventarioRestante()
-    {
-        $ventasDiariasPromedio = Venta::where('fecha', '>=', Carbon::now()->subDays(30))
-            ->avg('total');
-
-        $inventarioTotal = Producto::sum(DB::raw('cantidadDisponible * precio'));
-
-        if ($ventasDiariasPromedio == 0) {
-            return 0;
-        }
-
-        return $inventarioTotal / $ventasDiariasPromedio;
-    }
-
-    private function calcularIngresosNetos($fechaInicio, $fechaFin)
-    {
-        $ingresosBrutos = $this->calcularVentasTotales($fechaInicio, $fechaFin);
-        $costoVentas = DB::table('venta_producto')
-            ->join('ventas', 'venta_producto.idventa', '=', 'ventas.id')
-            ->join('productos', 'venta_producto.idProducto', '=', 'productos.id')
-            ->join('producto_materia_prima', 'productos.id', '=', 'producto_materia_prima.idProducto')
-            ->join('materia_primas', 'producto_materia_prima.idmateriaPrima', '=', 'materia_primas.id')
-            ->whereBetween('ventas.fecha', [$fechaInicio, $fechaFin])
-            ->sum(DB::raw('venta_producto.cantidad * producto_materia_prima.cantidad_por_unidad * materia_primas.costoUnitario'));
-
-        return $ingresosBrutos - $costoVentas;
-    }
-
-    private function calcularMargenesGanancia($fechaInicio, $fechaFin)
-    {
-        $ingresosBrutos = $this->calcularVentasTotales($fechaInicio, $fechaFin);
-        $ingresosNetos = $this->calcularIngresosNetos($fechaInicio, $fechaFin);
-
-        if ($ingresosBrutos == 0) {
-            return 0;
-        }
-
-        return ($ingresosNetos / $ingresosBrutos) * 100;
-    }
-
-    private function calcularGastosMateriaPrima($fechaInicio, $fechaFin)
-    {
-        return Compra::where('tipoTransaccion', 'compra')
-            ->whereBetween('fecha', [$fechaInicio, $fechaFin])
-            ->sum('monto');
-    }
-
-    private function calcularTiempoPromedioVentas($fechaInicio, $fechaFin)
+    /**
+     * Subconsulta reutilizable con los ids de ventas canceladas/reembolsadas.
+     */
+    private function idsVentasAnuladas()
     {
         return DB::table('estado_venta_venta')
-            ->join('ventas', 'estado_venta_venta.idventa', '=', 'ventas.id')
-            ->whereBetween('ventas.fecha', [$fechaInicio, $fechaFin])
-            ->where('estado_venta_id', function ($query) {
-                $query->select('id')
-                    ->from('estados_ventas')
-                    ->where('nombre', 'Completada')
-                    ->limit(1);
+            ->join('estados_ventas', 'estados_ventas.id', '=', 'estado_venta_venta.estado_venta_id')
+            ->whereIn('estados_ventas.nombre', Venta::ESTADOS_ANULADOS)
+            ->select('estado_venta_venta.idventa');
+    }
+
+    private function lineasVendidas(Carbon $inicio, Carbon $fin)
+    {
+        return DB::table('venta_producto')
+            ->join('ventas', 'ventas.id', '=', 'venta_producto.idventa')
+            ->join('productos', 'productos.id', '=', 'venta_producto.idProducto')
+            ->whereBetween('ventas.fecha', [$inicio->toDateString(), $fin->toDateString()])
+            ->whereNotIn('ventas.id', $this->idsVentasAnuladas());
+    }
+
+    private function productosMasVendidos(Carbon $inicio, Carbon $fin)
+    {
+        return $this->lineasVendidas($inicio, $fin)
+            ->groupBy('productos.id', 'productos.nombre')
+            ->select(
+                'productos.nombre',
+                DB::raw('SUM(venta_producto.cantidad) as cantidad'),
+                DB::raw('SUM(venta_producto.cantidad * productos.precio) as ingresos')
+            )
+            ->orderByDesc('cantidad')
+            ->limit(5)
+            ->get()
+            ->map(fn ($p) => [
+                'nombre' => $p->nombre,
+                'cantidad' => (int) $p->cantidad,
+                'ingresos' => round((float) $p->ingresos, 2),
+            ]);
+    }
+
+    private function distribucionEstados(Carbon $inicio, Carbon $fin)
+    {
+        return Venta::with('estados:id,nombre')
+            ->whereBetween('fecha', [$inicio->toDateString(), $fin->toDateString()])
+            ->get(['id'])
+            ->groupBy(fn ($v) => optional($v->estados->first())->nombre ?? 'Sin estado')
+            ->map(fn ($grupo, $nombre) => ['nombre' => $nombre, 'cantidad' => $grupo->count()])
+            ->values();
+    }
+
+    private function kpisClientes($ventasPeriodo, Carbon $inicio, Carbon $fin, int $dias): array
+    {
+        $totalClientes = Cliente::count();
+        $idsActivos = $ventasPeriodo->pluck('cliente_id')->unique();
+        $activos = $idsActivos->count();
+
+        $idsAnteriores = Venta::validas()
+            ->where('fecha', '<', $inicio->toDateString())
+            ->distinct()
+            ->pluck('cliente_id');
+
+        return [
+            'total' => $totalClientes,
+            'activos' => $activos,
+            'inactivos' => max(0, $totalClientes - $activos),
+            'nuevos' => Cliente::whereBetween('created_at', [$inicio, $fin])->count(),
+            // Cada cuántos días compra, en promedio, un cliente activo.
+            'frecuenciaCompraDias' => $activos > 0
+                ? round($dias / ($ventasPeriodo->count() / $activos), 1)
+                : null,
+            // De los clientes que ya habían comprado antes, qué % volvió a comprar en el período.
+            'retencion' => $idsAnteriores->count() > 0
+                ? round($idsAnteriores->intersect($idsActivos)->count() / $idsAnteriores->count() * 100, 2)
+                : null,
+        ];
+    }
+
+    private function kpisInventario(float $ingresosPeriodo): array
+    {
+        $valorInventario = (float) Producto::sum(DB::raw('cantidadDisponible * precio'));
+        $unidadesEnStock = (int) Producto::sum('cantidadDisponible');
+
+        $hace30 = Carbon::now()->subDays(29)->startOfDay();
+        $unidadesVendidas30 = (int) $this->lineasVendidas($hace30, Carbon::now()->endOfDay())
+            ->sum('venta_producto.cantidad');
+
+        $productosStockBajo = Producto::whereColumn('cantidadDisponible', '<=', 'stock_minimo')
+            ->orderBy('cantidadDisponible')
+            ->get(['id', 'nombre', 'cantidadDisponible', 'stock_minimo']);
+
+        $materiasStockBajo = MateriaPrima::where('stock_minimo', '>', 0)
+            ->whereColumn('cantidadDisponible', '<=', 'stock_minimo')
+            ->orderBy('cantidadDisponible')
+            ->get(['id', 'nombre', 'cantidadDisponible', 'stock_minimo', 'unidadMedida']);
+
+        return [
+            'valorInventario' => round($valorInventario, 2),
+            'unidadesEnStock' => $unidadesEnStock,
+            // Cuántas veces "se vendió" el valor del inventario actual durante el período.
+            'rotacion' => $valorInventario > 0 ? round($ingresosPeriodo / $valorInventario, 2) : null,
+            // Con el ritmo de venta de los últimos 30 días, cuántos días alcanza el stock.
+            'diasInventarioRestante' => $unidadesVendidas30 > 0
+                ? (int) floor($unidadesEnStock / ($unidadesVendidas30 / 30))
+                : null,
+            'alertasStockBajo' => $productosStockBajo->count() + $materiasStockBajo->count(),
+            'productosStockBajo' => $productosStockBajo,
+            'materiasStockBajo' => $materiasStockBajo,
+        ];
+    }
+
+    /**
+     * Costo de materia prima de lo vendido, según la receta de cada producto.
+     */
+    private function costoMateriaPrima(Carbon $inicio, Carbon $fin): array
+    {
+        $costo = (float) $this->lineasVendidas($inicio, $fin)
+            ->join('producto_materia_prima', 'producto_materia_prima.idProducto', '=', 'productos.id')
+            ->join('materia_primas', 'materia_primas.id', '=', 'producto_materia_prima.idmateriaPrima')
+            ->sum(DB::raw('venta_producto.cantidad * producto_materia_prima.cantidad_por_unidad * materia_primas.costoUnitario'));
+
+        // Productos vendidos sin receta: su costo cuenta como 0 y el margen sale inflado.
+        $sinReceta = $this->lineasVendidas($inicio, $fin)
+            ->whereNotExists(function ($q) {
+                $q->select(DB::raw(1))
+                    ->from('producto_materia_prima')
+                    ->whereColumn('producto_materia_prima.idProducto', 'productos.id');
             })
-            ->avg(DB::raw('TIMESTAMPDIFF(HOUR, ventas.created_at, estado_venta_venta.created_at)'));
+            ->distinct()
+            ->pluck('productos.nombre');
+
+        return ['costo' => round($costo, 2), 'productosSinReceta' => $sinReceta];
     }
 
-    private function calcularTiempoReposicionInventario($fechaInicio, $fechaFin)
+    private function tiempoProcesamientoVentas(Carbon $inicio, Carbon $fin): ?float
     {
-        // Esta es una implementación simplificada. Puede necesitar ajustes según tus necesidades específicas.
-        return Compra::where('tipoTransaccion', 'compra')
-            ->whereBetween('fecha', [$fechaInicio, $fechaFin])
-            ->avg(DB::raw('DATEDIFF(fecha, created_at)'));
+        $horas = DB::table('estado_venta_venta')
+            ->join('ventas', 'ventas.id', '=', 'estado_venta_venta.idventa')
+            ->join('estados_ventas', 'estados_ventas.id', '=', 'estado_venta_venta.estado_venta_id')
+            ->where('estados_ventas.nombre', 'Completada')
+            ->whereBetween('ventas.fecha', [$inicio->toDateString(), $fin->toDateString()])
+            ->avg(DB::raw('TIMESTAMPDIFF(MINUTE, ventas.created_at, estado_venta_venta.created_at) / 60'));
+
+        return $horas === null ? null : round((float) $horas, 2);
     }
 
-    private function calcularEficienciaUsuarios($fechaInicio, $fechaFin)
+    /**
+     * Días promedio entre compras consecutivas de una misma materia prima.
+     */
+    private function tiempoReposicion(Carbon $inicio, Carbon $fin): ?float
     {
-        $ventasPorUsuario = Venta::whereBetween('fecha', [$fechaInicio, $fechaFin])
-            ->groupBy('usuario_id')
-            ->selectRaw('usuario_id, COUNT(*) as total_ventas')
-            ->get();
+        $intervalos = Compra::where('tipoTransaccion', 'compra')
+            ->whereBetween('fecha', [$inicio, $fin])
+            ->orderBy('fecha')
+            ->get(['materia_prima_id', 'fecha'])
+            ->groupBy('materia_prima_id')
+            ->flatMap(function ($compras) {
+                $fechas = $compras->pluck('fecha')->values();
+                return $fechas->slice(1)->map(fn ($f, $i) => $fechas[$i - 1]->diffInDays($f));
+            });
 
-        $totalUsuarios = User::count();
+        return $intervalos->isEmpty() ? null : round($intervalos->avg(), 1);
+    }
 
-        if ($totalUsuarios == 0) {
-            return 0;
+    /**
+     * Serie para el gráfico: por día en rangos cortos, por mes en rangos largos.
+     * Incluye los días/meses sin ventas con 0 para que la línea no salte huecos.
+     */
+    private function serieVentas($ventasPeriodo, Carbon $inicio, Carbon $fin, int $dias): array
+    {
+        $porDia = $dias <= 62;
+        $formato = $porDia ? 'Y-m-d' : 'Y-m';
+
+        $agrupado = $ventasPeriodo->groupBy(fn ($v) => $v->fecha->format($formato));
+
+        $puntos = [];
+        $cursor = $inicio->copy()->startOfDay();
+        if (! $porDia) {
+            $cursor->startOfMonth();
         }
 
-        return $ventasPorUsuario->avg('total_ventas');
-    }
+        while ($cursor <= $fin) {
+            $clave = $cursor->format($formato);
+            $grupo = $agrupado->get($clave, collect());
+            $puntos[] = [
+                'clave' => $clave,
+                'etiqueta' => $porDia
+                    ? $cursor->locale('es')->translatedFormat('d M')
+                    : ucfirst($cursor->locale('es')->translatedFormat('M Y')),
+                'total' => round($grupo->sum('total'), 2),
+                'cantidad' => $grupo->count(),
+            ];
+            $porDia ? $cursor->addDay() : $cursor->addMonth();
+        }
 
-    private function obtenerVentasPorMes($fechaInicio, $fechaFin)
-    {
-        return Venta::whereBetween('fecha', [$fechaInicio, $fechaFin])
-            ->selectRaw('YEAR(fecha) as año, MONTH(fecha) as mes, SUM(total) as total')
-            ->groupBy('año', 'mes')
-            ->orderBy('año')
-            ->orderBy('mes')
-            ->get();
+        return ['granularidad' => $porDia ? 'dia' : 'mes', 'puntos' => $puntos];
     }
 }

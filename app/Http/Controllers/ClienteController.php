@@ -4,49 +4,57 @@ namespace App\Http\Controllers;
 
 use App\Models\Cliente;
 use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 
 class ClienteController extends Controller
 {
     public function index()
     {
-        $clientes = Cliente::all();
+        $clientes = Cliente::withCount('ventas')->orderBy('nombre')->get();
         return Inertia::render('Modules/Clientes', ['clientes' => $clientes]);
-    }
-
-    public function show($id)
-    {
-        $cliente = Cliente::FindOrFail($id);
-        return Inertia::render('Modules/Clientes', ['cliente' => $cliente]);
     }
 
     public function store(Request $request)
     {
-       $request->validate([
-            'nombre' => 'required|string|max:255',
-            'email' => 'nullable|string|email|max:255|unique:clientes,email',
-            'telefono' => 'nullable|string|max:20',
-        ]);
-        $cliente = Cliente::create($request->all());
-        return redirect()->route('clientes')->with('success', 'Cliente creado exitosamente');
+        $validated = $request->validate($this->rules());
+        Cliente::create($validated);
+
+        return redirect()->route('clientes')->with('success', 'Cliente creado exitosamente.');
     }
 
     public function update(Request $request, $id)
     {
-        $request->validate([
-            'nombre' => 'required|string|max:255',
-            'email' => 'nullable|string|email|max:255|unique:clientes,email,' . $id,
-            'telefono' => 'nullable|string|max:20',
-        ]);
-
         $cliente = Cliente::findOrFail($id);
-        $cliente->update($request->all());
-        return redirect()->route('clientes')->with('success', 'Cliente actualizado exitosamente');
+        $validated = $request->validate($this->rules($cliente->id));
+        $cliente->update($validated);
+
+        return redirect()->route('clientes')->with('success', 'Cliente actualizado exitosamente.');
     }
 
     public function destroy($id)
     {
-        Cliente::destroy($id);
-        return redirect()->route('clientes')->with('success', 'Cliente eliminado exitosamente');
+        $cliente = Cliente::withCount('ventas')->findOrFail($id);
+
+        // La tabla ventas borra en cascada: eliminar al cliente borraría su historial de ventas.
+        if ($cliente->ventas_count > 0) {
+            return redirect()->route('clientes')->with(
+                'error',
+                "No se puede eliminar a {$cliente->nombre}: tiene {$cliente->ventas_count} venta(s) registrada(s)."
+            );
+        }
+
+        $cliente->delete();
+
+        return redirect()->route('clientes')->with('success', 'Cliente eliminado exitosamente.');
+    }
+
+    private function rules($ignoreId = null): array
+    {
+        return [
+            'nombre' => 'required|string|max:255',
+            'email' => ['nullable', 'string', 'email', 'max:255', Rule::unique('clientes', 'email')->ignore($ignoreId)],
+            'telefono' => 'required|string|max:20',
+        ];
     }
 }

@@ -6,104 +6,114 @@ use App\Models\Compra;
 use App\Models\MateriaPrima;
 use App\Models\User;
 use Illuminate\Http\Request;
-use Inertia\Inertia;
-use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+use Inertia\Inertia;
 
 class CompraController extends Controller
 {
+    private const CATEGORIAS_BASE = ['Materia prima', 'Empaque', 'Inventario', 'Insumos', 'Otros'];
+
     public function index()
     {
-        $compras = Compra::with(['usuario', 'materiaPrima'])->get();
-        $materiasPrimas = MateriaPrima::all();
-        $usuarios = User::all();
-        $categorias = Compra::distinct('categoria')->pluck('categoria');
+        $compras = Compra::with(['usuario:id,name', 'materiaPrima:id,nombre,unidadMedida'])
+            ->orderByDesc('fecha')
+            ->orderByDesc('id')
+            ->get();
+
+        $categorias = collect(self::CATEGORIAS_BASE)
+            ->merge(Compra::distinct()->pluck('categoria'))
+            ->filter()
+            ->unique()
+            ->values();
 
         return Inertia::render('Modules/Compras', [
             'compras' => $compras,
-            'materiasPrimas' => $materiasPrimas,
-            'usuarios' => $usuarios,
+            'materiasPrimas' => MateriaPrima::orderBy('nombre')->get(['id', 'nombre', 'unidadMedida', 'costoUnitario', 'cantidadDisponible']),
+            'usuarios' => User::orderBy('name')->get(['id', 'name']),
             'categorias' => $categorias,
         ]);
     }
 
     public function store(Request $request)
     {
-        $validated = $request->validate([
-            'tipoTransaccion' => 'required|in:compra,ajuste',
-            'monto' => 'required|numeric|min:0',
-            'descripcion' => 'required|string',
-            'fecha' => 'required|date',
-            'categoria' => 'required|string',
-            'usuario_id' => 'required|exists:users,id',
-            'materia_prima_id' => 'required|exists:materia_primas,id',
-            'cantidad' => 'required|numeric|min:0',
-        ]);
+        $validated = $this->validar($request);
 
         DB::transaction(function () use ($validated) {
-            $compra = Compra::create($validated);
-
-            $materiaPrima = MateriaPrima::findOrFail($validated['materia_prima_id']);
-            $materiaPrima->cantidadDisponible += $validated['cantidad'];
-            $materiaPrima->save();
-
-            // Check if inventory exceeds safe limit
-            $safeLimit = $materiaPrima->stock_minimo * 2; // Example: twice the minimum stock
-            if ($materiaPrima->cantidadDisponible > $safeLimit) {
-                // Send notification or alert
-                // You can implement this using Laravel's notification system
-            }
+            $this->moverInventario($validated['materia_prima_id'], $validated['cantidad']);
+            Compra::create($validated);
         });
 
-        return redirect()->back()->with('success', 'Compra registrada exitosamente.');
+        return redirect()->route('compras.index')->with('success', 'Compra registrada exitosamente.');
     }
 
     public function update(Request $request, Compra $compra)
     {
-        $validated = $request->validate([
-            'tipoTransaccion' => 'required|in:compra,ajuste',
-            'monto' => 'required|numeric|min:0',
-            'descripcion' => 'required|string',
-            'fecha' => 'required|date',
-            'categoria' => 'required|string',
-            'usuario_id' => 'required|exists:users,id',
-            'materia_prima_id' => 'required|exists:materia_primas,id',
-            'cantidad' => 'required|numeric|min:0',
-        ]);
+        $validated = $this->validar($request);
 
         DB::transaction(function () use ($compra, $validated) {
-            // Revert the previous quantity
-            $materiaPrima = MateriaPrima::findOrFail($compra->materia_prima_id);
-            $materiaPrima->cantidadDisponible -= $compra->cantidad;
-            
-            // Update the purchase
+            // Revierte el efecto anterior (puede ser otra materia prima) y aplica el nuevo.
+            $this->moverInventario($compra->materia_prima_id, -$compra->cantidad);
+            $this->moverInventario($validated['materia_prima_id'], $validated['cantidad']);
             $compra->update($validated);
-
-            // Add the new quantity
-            $materiaPrima->cantidadDisponible += $validated['cantidad'];
-            $materiaPrima->save();
-
-            // Check if inventory exceeds safe limit
-            $safeLimit = $materiaPrima->stock_minimo * 2; // Example: twice the minimum stock
-            if ($materiaPrima->cantidadDisponible > $safeLimit) {
-                // Send notification or alert
-                // You can implement this using Laravel's notification system
-            }
         });
 
-        return redirect()->back()->with('success', 'Compra actualizada exitosamente.');
+        return redirect()->route('compras.index')->with('success', 'Compra actualizada exitosamente.');
     }
 
     public function destroy(Compra $compra)
     {
-        DB::transaction(function () use ($compra) {
-            $materiaPrima = MateriaPrima::findOrFail($compra->materia_prima_id);
-            $materiaPrima->cantidadDisponible -= $compra->cantidad;
-            $materiaPrima->save();
+        try {
+            DB::transaction(function () use ($compra) {
+                $this->moverInventario($compra->materia_prima_id, -$compra->cantidad);
+                $compra->delete();
+            });
+        } catch (ValidationException $e) {
+            return redirect()->route('compras.index')->with(
+                'error',
+                'No se puede eliminar: ' . collect($e->errors())->flatten()->first()
+            );
+        }
 
-            $compra->delete();
-        });
+        return redirect()->route('compras.index')->with('success', 'Compra eliminada y su cantidad descontada del inventario.');
+    }
 
-        return redirect()->back()->with('success', 'Compra eliminada exitosamente.');
+    private function validar(Request $request): array
+    {
+        return $request->validate([
+            'tipoTransaccion' => 'required|in:compra,ajuste',
+            'monto' => 'required|numeric|min:0',
+            'descripcion' => 'required|string|max:255',
+            'fecha' => 'required|date',
+            'categoria' => 'required|string|max:255',
+            'usuario_id' => 'required|exists:users,id',
+            'materia_prima_id' => 'required|exists:materia_primas,id',
+            // Una compra siempre suma; un ajuste puede ser negativo (merma) pero no cero.
+            'cantidad' => $request->input('tipoTransaccion') === 'ajuste'
+                ? 'required|numeric|not_in:0'
+                : 'required|numeric|gt:0',
+        ], [
+            'cantidad.gt' => 'La cantidad de una compra debe ser mayor que 0.',
+            'cantidad.not_in' => 'La cantidad del ajuste no puede ser 0.',
+        ]);
+    }
+
+    /**
+     * Suma (o resta, si es negativa) una cantidad al inventario de la materia prima.
+     */
+    private function moverInventario($materiaPrimaId, $cantidad): void
+    {
+        $materiaPrima = MateriaPrima::lockForUpdate()->findOrFail($materiaPrimaId);
+        $nuevaCantidad = round($materiaPrima->cantidadDisponible + (float) $cantidad, 2);
+
+        if ($nuevaCantidad < 0) {
+            throw ValidationException::withMessages([
+                'cantidad' => "El inventario de {$materiaPrima->nombre} quedaría negativo "
+                    . "(disponible: {$materiaPrima->cantidadDisponible} {$materiaPrima->unidadMedida}).",
+            ]);
+        }
+
+        $materiaPrima->cantidadDisponible = $nuevaCantidad;
+        $materiaPrima->save();
     }
 }

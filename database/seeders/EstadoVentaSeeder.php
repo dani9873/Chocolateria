@@ -12,14 +12,13 @@ class EstadoVentaSeeder extends Seeder
      */
     public function run(): void
     {
-        $estados = [
-            ['nombre' => 'Pendiente'],
-            ['nombre' => 'Procesando'],
-            ['nombre' => 'Completada'],
-            ['nombre' => 'Cancelada'],
-            ['nombre' => '  Reembolsada'],
-        ];
+        $estados = ['Pendiente', 'Procesando', 'Completada', 'Cancelada', 'Reembolsada'];
 
-        DB::table('estados_ventas')->insert($estados);
+        foreach ($estados as $nombre) {
+            DB::table('estados_ventas')->updateOrInsert(
+                ['nombre' => $nombre],
+                ['created_at' => now(), 'updated_at' => now()]
+            );
+        }
     }
 }

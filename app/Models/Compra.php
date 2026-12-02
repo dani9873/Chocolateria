@@ -11,10 +11,15 @@ class Compra extends Model
     protected $table = 'compras';
 
     protected $fillable = [
-        'tipoTransaccion', 'monto', 'descripcion', 'fecha', 'categoria', 'usuario_id', 'materia_prima_id',
+        'tipoTransaccion', 'monto', 'descripcion', 'fecha', 'categoria', 'usuario_id', 'materia_prima_id', 'cantidad',
     ];
+
+    // 'date:Y-m-d' evita que la fecha viaje como "2026-12-01T00:00:00Z", que el navegador
+    // mostraba como el día anterior y que el campo <input type="date"> no podía cargar al editar.
     protected $casts = [
-        'fecha' => 'date',
+        'fecha' => 'date:Y-m-d',
+        'monto' => 'float',
+        'cantidad' => 'float',
     ];
 
     public function usuario()

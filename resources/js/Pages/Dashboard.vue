@@ -1,245 +1,468 @@
 <script setup>
 import { ref, computed, onMounted } from 'vue';
-import { Head, Link } from '@inertiajs/vue3';
-import AppLayout from '@/Layouts/AppLayout.vue';
-import { Line, Bar, Pie } from 'vue-chartjs';
-import { Chart as ChartJS, Title, Tooltip, Legend, LineElement, LinearScale, PointElement, CategoryScale, BarElement, ArcElement } from 'chart.js';
-import JetButton from '@/Components/PrimaryButton.vue';
-import JetInput from '@/Components/TextInput.vue';
-import JetLabel from '@/Components/InputLabel.vue';
-import JetSelect from '@/Components/Select.vue';
+import { Link } from '@inertiajs/vue3';
 import axios from 'axios';
+import AppLayout from '@/Layouts/AppLayout.vue';
+import KpiCard from '@/Components/KpiCard.vue';
+import { Line, Bar } from 'vue-chartjs';
+import {
+    Chart as ChartJS, Title, Tooltip, Legend, LineElement, LinearScale, PointElement,
+    CategoryScale, BarElement, Filler,
+} from 'chart.js';
+import { aNumero, formatoMoneda, formatoNumero, formatoFecha, exportarExcel } from '@/utils/formato';
 
-ChartJS.register(Title, Tooltip, Legend, LineElement, LinearScale, PointElement, CategoryScale, BarElement, ArcElement);
+ChartJS.register(Title, Tooltip, Legend, LineElement, LinearScale, PointElement, CategoryScale, BarElement, Filler);
 
-const periodoSeleccionado = ref('mensual');
+// Paleta de referencia (slot 1 de la paleta categórica validada) y tintas recesivas para ejes/rejilla.
+const SERIE = '#257de0';
+const SERIE_RELLENO = 'rgba(37, 125, 224, 0.12)';
+const REJILLA = '#ececec';
+const TEXTO_SECUNDARIO = '#666666';
+
+const PERIODOS = [
+    { valor: 'diario', etiqueta: 'Hoy' },
+    { valor: 'semanal', etiqueta: 'Últimos 7 días' },
+    { valor: 'mensual', etiqueta: 'Este mes' },
+    { valor: 'anual', etiqueta: 'Este año' },
+    { valor: 'personalizado', etiqueta: 'Personalizado' },
+];
+
+const periodo = ref('mensual');
 const fechaInicio = ref('');
 const fechaFin = ref('');
-const kpiData = ref({});
+const datos = ref(null);
+const cargando = ref(true);
+const error = ref('');
+let solicitudActual = 0;
 
-const toNumber = (value) => {
-    const number = parseFloat(value);
-    return isNaN(number) ? 0 : number;
-};
+const porcentaje = (v) => `${formatoNumero(v, 2)}%`;
+const cadaDias = (v) => (Number(v) === 1 ? 'cada día' : `cada ${formatoNumero(v, 1)} días`);
+const conSigno = (v) => `${v > 0 ? '+' : ''}${formatoNumero(v, 2)}%`;
 
-const ventasTotales = computed(() => toNumber(kpiData.value.ventasTotales));
-const crecimientoVentas = computed(() => toNumber(kpiData.value.crecimientoVentas));
-const ticketPromedio = computed(() => toNumber(kpiData.value.ticketPromedio));
-const productosMasVendidos = computed(() => kpiData.value.productosMasVendidos || []);
+const cargar = async () => {
+    if (periodo.value === 'personalizado') {
+        if (!fechaInicio.value || !fechaFin.value) {
+            error.value = 'Elige la fecha de inicio y la fecha fin.';
+            return;
+        }
+        if (fechaFin.value < fechaInicio.value) {
+            error.value = 'La fecha fin debe ser igual o posterior a la fecha inicio.';
+            return;
+        }
+    }
 
-const clientesActivos = computed(() => toNumber(kpiData.value.clientesActivos));
-const clientesInactivos = computed(() => toNumber(kpiData.value.clientesInactivos));
-const frecuenciaCompra = computed(() => toNumber(kpiData.value.frecuenciaCompra));
-const retencionClientes = computed(() => toNumber(kpiData.value.retencionClientes));
+    // Si el usuario cambia el filtro dos veces seguidas, solo se aplica la última respuesta.
+    const id = ++solicitudActual;
+    cargando.value = true;
+    error.value = '';
 
-const rotacionInventario = computed(() => toNumber(kpiData.value.rotacionInventario));
-const alertasStockBajo = computed(() => toNumber(kpiData.value.alertasStockBajo));
-const diasInventarioRestante = computed(() => toNumber(kpiData.value.diasInventarioRestante));
+    const params = { periodo: periodo.value };
+    if (periodo.value === 'personalizado') {
+        params.fecha_inicio = fechaInicio.value;
+        params.fecha_fin = fechaFin.value;
+    }
 
-const ingresosBrutos = computed(() => toNumber(kpiData.value.ingresosBrutos));
-const ingresosNetos = computed(() => toNumber(kpiData.value.ingresosNetos));
-const margenesGanancia = computed(() => toNumber(kpiData.value.margenesGanancia));
-const gastosMateriaPrima = computed(() => toNumber(kpiData.value.gastosMateriaPrima));
-
-const tiempoPromedioVentas = computed(() => toNumber(kpiData.value.tiempoPromedioVentas));
-const tiempoReposicionInventario = computed(() => toNumber(kpiData.value.tiempoReposicionInventario));
-const eficienciaUsuarios = computed(() => toNumber(kpiData.value.eficienciaUsuarios));
-
-const ventasChartData = computed(() => ({
-    labels: kpiData.value.ventasPorMes ? kpiData.value.ventasPorMes.map(v => `${v.mes}/${v.año}`) : [],
-    datasets: [{
-        label: 'Ventas por Mes',
-        data: kpiData.value.ventasPorMes ? kpiData.value.ventasPorMes.map(v => v.total) : [],
-        borderColor: 'rgb(75, 192, 192)',
-        tension: 0.1
-    }]
-}));
-
-const clientesChartData = computed(() => ({
-    labels: ['Activos', 'Inactivos'],
-    datasets: [{
-        data: [clientesActivos.value, clientesInactivos.value],
-        backgroundColor: ['#4CAF50', '#F44336']
-    }]
-}));
-
-const productosMasVendidosChartData = computed(() => ({
-    labels: productosMasVendidos.value.map(p => p.nombre),
-    datasets: [{
-        label: 'Cantidad Vendida',
-        data: productosMasVendidos.value.map(p => p.cantidadVendida),
-        backgroundColor: 'rgba(54, 162, 235, 0.5)'
-    }]
-}));
-
-const fetchKPIData = async () => {
     try {
-        const response = await axios.get(route('api.kpi-data'), {
-            params: {
-                periodo: periodoSeleccionado.value,
-                fecha_inicio: fechaInicio.value,
-                fecha_fin: fechaFin.value
-            }
-        });
-        kpiData.value = response.data;
-    } catch (error) {
-        console.error('Error fetching KPI data:', error);
+        const { data } = await axios.get(route('api.kpi-data'), { params });
+        if (id !== solicitudActual) return;
+        datos.value = data;
+        fechaInicio.value = data.rango.inicio;
+        fechaFin.value = data.rango.fin;
+    } catch (e) {
+        if (id !== solicitudActual) return;
+        const errores = e.response?.data?.errors;
+        error.value = errores
+            ? Object.values(errores).flat().join(' ')
+            : 'No se pudieron cargar los indicadores. Revisa tu conexión e inténtalo de nuevo.';
+    } finally {
+        if (id === solicitudActual) cargando.value = false;
     }
 };
 
-const actualizarDatos = () => {
-    fetchKPIData();
+const cambiarPeriodo = () => {
+    if (periodo.value !== 'personalizado') cargar();
 };
 
-const exportarDatos = () => {
-    // Implementar la lógica de exportación aquí
+const cambiarFecha = () => {
+    periodo.value = 'personalizado';
 };
 
-onMounted(() => {
-    fetchKPIData();
+onMounted(cargar);
+
+// ---- Datos derivados ----
+const d = computed(() => datos.value ?? {});
+const rango = computed(() => d.value.rango);
+const ventas = computed(() => d.value.ventas ?? {});
+const clientes = computed(() => d.value.clientes ?? {});
+const inventario = computed(() => d.value.inventario ?? {});
+const finanzas = computed(() => d.value.finanzas ?? {});
+const eficiencia = computed(() => d.value.eficiencia ?? {});
+const productosMasVendidos = computed(() => d.value.productosMasVendidos ?? []);
+const estadosVentas = computed(() => d.value.estadosVentas ?? []);
+const puntosSerie = computed(() => d.value.serie?.puntos ?? []);
+
+const sistemaVacio = computed(() => datos.value && !d.value.resumen?.hayVentasRegistradas);
+const periodoSinVentas = computed(() => datos.value && d.value.resumen?.hayVentasRegistradas && !ventas.value.cantidad);
+
+const descripcionRango = computed(() => {
+    if (!rango.value) return '';
+    const { inicio, fin, inicioAnterior, finAnterior } = rango.value;
+    const actual = inicio === fin ? formatoFecha(inicio) : `${formatoFecha(inicio)} – ${formatoFecha(fin)}`;
+    return `${actual} · comparado con ${formatoFecha(inicioAnterior)} – ${formatoFecha(finAnterior)}`;
 });
+
+const pasosIniciales = computed(() => [
+    { hecho: (d.value.resumen?.totalClientes ?? 0) > 0, texto: 'Registra tus clientes', ruta: 'clientes' },
+    { hecho: (d.value.resumen?.totalProductos ?? 0) > 0, texto: 'Crea tus productos (con su receta de materia prima)', ruta: 'productos' },
+    { hecho: false, texto: 'Registra tu primera venta', ruta: 'ventas.index' },
+]);
+
+// ---- Gráficos ----
+const tooltipBase = {
+    backgroundColor: '#191919',
+    titleColor: '#efefef',
+    bodyColor: '#efefef',
+    padding: 10,
+    cornerRadius: 6,
+    displayColors: false,
+};
+
+const ejeComun = {
+    grid: { color: REJILLA, drawTicks: false },
+    border: { display: false },
+    ticks: { color: TEXTO_SECUNDARIO, padding: 6 },
+};
+
+const serieData = computed(() => ({
+    labels: puntosSerie.value.map((p) => p.etiqueta),
+    datasets: [{
+        label: 'Ventas',
+        data: puntosSerie.value.map((p) => aNumero(p.total)),
+        borderColor: SERIE,
+        backgroundColor: SERIE_RELLENO,
+        borderWidth: 2,
+        fill: true,
+        tension: 0.25,
+        pointRadius: puntosSerie.value.length > 31 ? 0 : 3,
+        pointHoverRadius: 5,
+        pointHitRadius: 12,
+    }],
+}));
+
+const serieOptions = computed(() => ({
+    responsive: true,
+    maintainAspectRatio: false,
+    interaction: { mode: 'index', intersect: false },
+    plugins: {
+        legend: { display: false },
+        tooltip: {
+            ...tooltipBase,
+            callbacks: {
+                label: (ctx) => {
+                    const punto = puntosSerie.value[ctx.dataIndex];
+                    return [`Ventas: ${formatoMoneda(ctx.parsed.y)}`, `Transacciones: ${punto?.cantidad ?? 0}`];
+                },
+            },
+        },
+    },
+    scales: {
+        x: { ...ejeComun, grid: { display: false }, ticks: { ...ejeComun.ticks, maxRotation: 0, autoSkip: true, maxTicksLimit: 12 } },
+        y: { ...ejeComun, beginAtZero: true, ticks: { ...ejeComun.ticks, callback: (v) => formatoMoneda(v), maxTicksLimit: 6 } },
+    },
+}));
+
+const barrasHorizontales = (formatoValor) => ({
+    responsive: true,
+    maintainAspectRatio: false,
+    indexAxis: 'y',
+    plugins: {
+        legend: { display: false },
+        tooltip: { ...tooltipBase, callbacks: { label: (ctx) => formatoValor(ctx.parsed.x) } },
+    },
+    scales: {
+        x: { ...ejeComun, beginAtZero: true, ticks: { ...ejeComun.ticks, precision: 0, maxTicksLimit: 6 } },
+        y: { ...ejeComun, grid: { display: false }, ticks: { ...ejeComun.ticks, color: '#191919' } },
+    },
+});
+
+const estiloBarra = { backgroundColor: SERIE, borderRadius: 4, borderSkipped: 'start', maxBarThickness: 22 };
+
+// Con 1-2 puntos una línea no muestra tendencia (un punto suelto); se usan barras.
+const seriePocosPuntos = computed(() => puntosSerie.value.length < 3);
+const serieBarData = computed(() => ({
+    labels: serieData.value.labels,
+    datasets: [{ label: 'Ventas', data: serieData.value.datasets[0].data, ...estiloBarra, maxBarThickness: 60 }],
+}));
+
+const topProductosData = computed(() => ({
+    labels: productosMasVendidos.value.map((p) => p.nombre),
+    datasets: [{ label: 'Unidades vendidas', data: productosMasVendidos.value.map((p) => p.cantidad), ...estiloBarra }],
+}));
+const topProductosOptions = barrasHorizontales((v) => `${formatoNumero(v, 0)} unidades`);
+
+const estadosData = computed(() => ({
+    labels: estadosVentas.value.map((e) => e.nombre),
+    datasets: [{ label: 'Ventas', data: estadosVentas.value.map((e) => e.cantidad), ...estiloBarra }],
+}));
+const estadosOptions = barrasHorizontales((v) => `${formatoNumero(v, 0)} venta(s)`);
+
+// ---- Exportar ----
+const exportarDatos = () => {
+    if (!datos.value) return;
+    const r = rango.value;
+    const filas = [
+        ['Período', `${formatoFecha(r.inicio)} – ${formatoFecha(r.fin)}`],
+        ['Ventas totales (Q)', ventas.value.total],
+        ['Número de ventas', ventas.value.cantidad],
+        ['Ticket promedio (Q)', ventas.value.ticketPromedio ?? 'Sin datos'],
+        ['Crecimiento vs. período anterior (%)', ventas.value.crecimiento ?? 'Sin datos'],
+        ['Clientes activos', clientes.value.activos],
+        ['Clientes inactivos', clientes.value.inactivos],
+        ['Clientes nuevos', clientes.value.nuevos],
+        ['Frecuencia de compra (días)', clientes.value.frecuenciaCompraDias ?? 'Sin datos'],
+        ['Retención de clientes (%)', clientes.value.retencion ?? 'Sin datos'],
+        ['Valor del inventario (Q)', inventario.value.valorInventario],
+        ['Rotación de inventario', inventario.value.rotacion ?? 'Sin datos'],
+        ['Días de inventario restante', inventario.value.diasInventarioRestante ?? 'Sin datos'],
+        ['Alertas de stock bajo', inventario.value.alertasStockBajo],
+        ['Ingresos brutos (Q)', finanzas.value.ingresosBrutos],
+        ['Costo de materia prima vendida (Q)', finanzas.value.costoMateriaPrima],
+        ['Ingresos netos (Q)', finanzas.value.ingresosNetos],
+        ['Margen de ganancia (%)', finanzas.value.margen ?? 'Sin datos'],
+        ['Gastos en materia prima (Q)', finanzas.value.gastosMateriaPrima],
+        ['Tiempo de procesamiento de ventas (h)', eficiencia.value.tiempoProcesamientoHoras ?? 'Sin datos'],
+        ['Tiempo de reposición (días)', eficiencia.value.tiempoReposicionDias ?? 'Sin datos'],
+        ['Ventas por usuario', eficiencia.value.ventasPorUsuario ?? 'Sin datos'],
+    ].map(([Indicador, Valor]) => ({ Indicador, Valor }));
+
+    const serie = puntosSerie.value.map((p) => ({ Fecha: p.etiqueta, 'Ventas (Q)': p.total, Transacciones: p.cantidad }));
+    const top = productosMasVendidos.value.map((p) => ({ Producto: p.nombre, Unidades: p.cantidad, 'Ingresos (Q)': p.ingresos }));
+
+    import('xlsx').then((XLSX) => {
+        const libro = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(libro, XLSX.utils.json_to_sheet(filas), 'KPIs');
+        if (serie.length) XLSX.utils.book_append_sheet(libro, XLSX.utils.json_to_sheet(serie), 'Ventas por fecha');
+        if (top.length) XLSX.utils.book_append_sheet(libro, XLSX.utils.json_to_sheet(top), 'Más vendidos');
+        XLSX.writeFile(libro, `kpis_${r.inicio}_a_${r.fin}.xlsx`);
+    });
+};
 </script>
 
 <template>
-    <AppLayout title="Análisis de KPI y Métricas Financieras">
+    <AppLayout title="Dashboard">
         <template #header>
             <h2 class="font-semibold text-xl text-gray-800 leading-tight">
                 Análisis de KPI y Métricas Financieras
             </h2>
         </template>
 
-        <div class="py-12">
-            <div class="max-w-7xl mx-auto sm:px-6 lg:px-8">
-                <div class="bg-white overflow-hidden shadow-xl sm:rounded-lg p-6">
-                    <div class="mb-4 flex justify-between items-center">
-                        <div class="flex space-x-4">
-                            <JetLabel for="periodo" value="Período" />
-                            <JetSelect id="periodo" v-model="periodoSeleccionado">
-                                <option value="diario">Diario</option>
-                                <option value="mensual">Mensual</option>
-                                <option value="anual">Anual</option>
-                            </JetSelect>
-                            <JetLabel for="fechaInicio" value="Fecha Inicio" />
-                            <JetInput id="fechaInicio" type="date" v-model="fechaInicio" />
-                            <JetLabel for="fechaFin" value="Fecha Fin" />
-                            <JetInput id="fechaFin" type="date" v-model="fechaFin" />
-                        </div>
-                        <JetButton @click="actualizarDatos">Actualizar</JetButton>
+        <div class="py-8">
+            <div class="max-w-7xl mx-auto sm:px-6 lg:px-8 space-y-6">
+                <!-- Filtros: una sola fila sobre todos los gráficos -->
+                <div class="bg-white shadow sm:rounded-lg p-4">
+                    <div class="flex flex-wrap items-end gap-3">
+                        <label class="text-sm text-gray-600">
+                            Período
+                            <select v-model="periodo" @change="cambiarPeriodo"
+                                class="mt-1 block border-gray-300 focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50 rounded-md shadow-sm">
+                                <option v-for="p in PERIODOS" :key="p.valor" :value="p.valor">{{ p.etiqueta }}</option>
+                            </select>
+                        </label>
+                        <label class="text-sm text-gray-600">
+                            Desde
+                            <input v-model="fechaInicio" type="date" @input="cambiarFecha"
+                                class="mt-1 block border-gray-300 focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50 rounded-md shadow-sm" />
+                        </label>
+                        <label class="text-sm text-gray-600">
+                            Hasta
+                            <input v-model="fechaFin" type="date" :min="fechaInicio || undefined" @input="cambiarFecha"
+                                class="mt-1 block border-gray-300 focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50 rounded-md shadow-sm" />
+                        </label>
+                        <button type="button" @click="cargar" :disabled="cargando"
+                            class="inline-flex items-center px-4 py-2 bg-gray-800 border border-transparent rounded-md font-semibold text-xs text-white uppercase tracking-widest hover:bg-gray-700 disabled:opacity-50 transition">
+                            {{ cargando ? 'Cargando…' : 'Actualizar' }}
+                        </button>
+                        <button type="button" @click="exportarDatos" :disabled="!datos || cargando"
+                            class="ml-auto inline-flex items-center px-4 py-2 bg-white border border-gray-300 rounded-md font-semibold text-xs text-gray-700 uppercase tracking-widest shadow-sm hover:text-gray-500 disabled:opacity-40 transition">
+                            Exportar a Excel
+                        </button>
                     </div>
-
-                    <!-- KPIs de Ventas -->
-                    <div class="mb-8">
-                        <h3 class="text-lg font-semibold mb-4">KPIs de Ventas</h3>
-                        <div class="grid grid-cols-2 gap-4">
-                            <div class="bg-gray-100 p-4 rounded">
-                                <h4 class="font-medium">Ventas Totales</h4>
-                                <p class="text-2xl font-bold">Q{{ ventasTotales.toFixed(2) }}</p>
-                            </div>
-                            <div class="bg-gray-100 p-4 rounded">
-                                <h4 class="font-medium">Crecimiento de Ventas Mensual</h4>
-                                <p class="text-2xl font-bold">{{ crecimientoVentas.toFixed(2) }}%</p>
-                            </div>
-                            <div class="bg-gray-100 p-4 rounded">
-                                <h4 class="font-medium">Ticket Promedio</h4>
-                                <p class="text-2xl font-bold">Q{{ ticketPromedio.toFixed(2) }}</p>
-                            </div>
-                        </div>
-                        <div class="mt-4">
-                            <h4 class="font-medium mb-2">Productos Más Vendidos</h4>
-                            <Bar :data="productosMasVendidosChartData" />
-                        </div>
-                    </div>
-
-                    <!-- KPIs de Clientes -->
-                    <div class="mb-8">
-                        <h3 class="text-lg font-semibold mb-4">KPIs de Clientes</h3>
-                        <div class="grid grid-cols-2 gap-4">
-                            <div>
-                                <h4 class="font-medium mb-2">Clientes Activos vs. Inactivos</h4>
-                                <Pie :data="clientesChartData" />
-                            </div>
-                            <div class="bg-gray-100 p-4 rounded">
-                                <h4 class="font-medium">Frecuencia de Compra</h4>
-                                <p class="text-2xl font-bold">{{ frecuenciaCompra.toFixed(2) }} días</p>
-                            </div>
-                            <div class="bg-gray-100 p-4 rounded">
-                                <h4 class="font-medium">Retención de Clientes</h4>
-                                <p class="text-2xl font-bold">{{ retencionClientes.toFixed(2) }}%</p>
-                            </div>
-                        </div>
-                    </div>
-
-                    <!-- KPIs de Inventario -->
-                    <div class="mb-8">
-                        <h3 class="text-lg font-semibold mb-4">KPIs de Inventario</h3>
-                        <div class="grid grid-cols-3 gap-4">
-                            <div class="bg-gray-100 p-4 rounded">
-                                <h4 class="font-medium">Rotación de Inventario</h4>
-                                <p class="text-2xl font-bold">{{ rotacionInventario.toFixed(2) }}</p>
-                            </div>
-                            <div class="bg-gray-100 p-4 rounded">
-                                <h4 class="font-medium">Alertas de Stock Bajo</h4>
-                                <p class="text-2xl font-bold">{{ alertasStockBajo }}</p>
-                            </div>
-                            <div class="bg-gray-100 p-4 rounded">
-                                <h4 class="font-medium">Días de Inventario Restante</h4>
-                                <p class="text-2xl font-bold">{{ diasInventarioRestante.toFixed(0) }} días</p>
-                            </div>
-                        </div>
-                    </div>
-
-                    <!-- Métricas Financieras -->
-                    <div class="mb-8">
-                        <h3 class="text-lg font-semibold mb-4">Métricas Financieras</h3>
-                        <div class="grid grid-cols-2 gap-4">
-                            <div class="bg-gray-100 p-4 rounded">
-                                <h4 class="font-medium">Ingresos Brutos</h4>
-                                <p class="text-2xl font-bold">Q{{ ingresosBrutos.toFixed(2) }}</p>
-                            </div>
-                            <div class="bg-gray-100 p-4 rounded">
-                                <h4 class="font-medium">Ingresos Netos</h4>
-                                <p class="text-2xl font-bold">Q{{ ingresosNetos.toFixed(2) }}</p>
-                            </div>
-                            <div class="bg-gray-100 p-4 rounded">
-                                <h4 class="font-medium">Márgenes de Ganancia</h4>
-                                <p class="text-2xl font-bold">{{ margenesGanancia.toFixed(2) }}%</p>
-                            </div>
-                            <div class="bg-gray-100 p-4 rounded">
-                                <h4 class="font-medium">Gastos en Materia Prima</h4>
-                                <p class="text-2xl font-bold">Q{{ gastosMateriaPrima.toFixed(2) }}</p>
-                            </div>
-                        </div>
-                    </div>
-
-                    <!-- Indicadores de Eficiencia Operativa -->
-                    <div class="mb-8">
-                        <h3 class="text-lg font-semibold mb-4">Indicadores de Eficiencia Operativa</h3>
-                        <div class="grid grid-cols-3 gap-4">
-                            <div class="bg-gray-100 p-4 rounded">
-                                <h4 class="font-medium">Tiempo Promedio de Procesamiento de Ventas</h4>
-                                <p class="text-2xl font-bold">{{ tiempoPromedioVentas.toFixed(2) }} horas</p>
-                            </div>
-                            <div class="bg-gray-100 p-4 rounded">
-                                <h4 class="font-medium">Tiempo de Reposición de Inventario</h4>
-                                <p class="text-2xl font-bold">{{ tiempoReposicionInventario.toFixed(2) }} días</p>
-                            </div>
-                            <div class="bg-gray-100 p-4 rounded">
-                                <h4 class="font-medium">Eficiencia de Usuarios</h4>
-                                <p class="text-2xl font-bold">{{ eficienciaUsuarios.toFixed(2) }} ventas/usuario</p>
-                            </div>
-                        </div>
-                    </div>
-
-                    <!-- Gráfico de Ventas -->
-                    <div class="mb-8">
-                        <h3 class="text-lg font-semibold mb-4">Gráfico de Ventas</h3>
-                        <Line :data="ventasChartData" />
-                    </div>
-
-                    <div class="mt-4">
-                        <JetButton @click="exportarDatos">Exportar Datos</JetButton>
-                    </div>
+                    <p v-if="descripcionRango" class="mt-2 text-xs text-gray-500">{{ descripcionRango }}</p>
+                    <p v-if="error" class="mt-2 text-sm text-red-700" role="alert">
+                        {{ error }}
+                        <button v-if="!cargando" type="button" class="underline ml-1" @click="cargar">Reintentar</button>
+                    </p>
                 </div>
+
+                <!-- Estado vacío: no hay ventas en todo el sistema -->
+                <div v-if="sistemaVacio" class="bg-amber-50 border border-amber-200 rounded-lg p-5">
+                    <h3 class="font-semibold text-amber-900">Aún no hay ventas registradas</h3>
+                    <p class="text-sm text-amber-900 mt-1">Los indicadores se llenarán cuando registres ventas. Para empezar:</p>
+                    <ol class="mt-3 space-y-1 text-sm">
+                        <li v-for="(paso, i) in pasosIniciales" :key="i" class="flex items-center gap-2">
+                            <span class="inline-flex h-5 w-5 items-center justify-center rounded-full text-xs font-bold"
+                                :class="paso.hecho ? 'bg-green-600 text-white' : 'bg-amber-200 text-amber-900'">{{ paso.hecho ? '✓' : i + 1 }}</span>
+                            <Link :href="route(paso.ruta)" class="text-indigo-700 underline" :class="{ 'line-through text-gray-500': paso.hecho }">{{ paso.texto }}</Link>
+                        </li>
+                    </ol>
+                </div>
+                <div v-else-if="periodoSinVentas && !cargando" class="bg-blue-50 border border-blue-200 rounded-lg p-4 text-sm text-blue-900">
+                    No hay ventas válidas en este período. Prueba con <button type="button" class="underline" @click="periodo = 'anual'; cargar()">este año</button>
+                    o elige otras fechas. (Las ventas canceladas o reembolsadas no se cuentan.)
+                </div>
+
+                <!-- Ventas -->
+                <section class="bg-white shadow sm:rounded-lg p-6">
+                    <h3 class="text-lg font-semibold mb-4">Ventas</h3>
+                    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                        <KpiCard titulo="Ventas totales" :valor="ventas.total" :formato="formatoMoneda" :cargando="cargando"
+                            :detalle="`${ventas.cantidad ?? 0} venta(s) en el período`" />
+                        <KpiCard titulo="Crecimiento vs. período anterior" :valor="ventas.crecimiento" :formato="conSigno" :cargando="cargando"
+                            :detalle="`Período anterior: ${formatoMoneda(ventas.totalAnterior)}`"
+                            vacio="No hubo ventas en el período anterior para comparar" />
+                        <KpiCard titulo="Ticket promedio" :valor="ventas.ticketPromedio" :formato="formatoMoneda" :cargando="cargando"
+                            detalle="Total ÷ número de ventas" vacio="Sin ventas en el período" />
+                        <KpiCard titulo="Ventas por usuario" :valor="eficiencia.ventasPorUsuario" :formato="(v) => formatoNumero(v, 2)" :cargando="cargando"
+                            detalle="Promedio entre usuarios que vendieron" vacio="Sin ventas en el período" />
+                    </div>
+
+                    <div class="mt-6">
+                        <h4 class="font-medium text-gray-700 mb-2">
+                            Ventas {{ d.serie?.granularidad === 'mes' ? 'por mes' : 'por día' }}
+                        </h4>
+                        <div class="relative h-72">
+                            <Bar v-if="puntosSerie.length && seriePocosPuntos" :data="serieBarData" :options="serieOptions" aria-label="Gráfico de ventas en el período" />
+                            <Line v-else-if="puntosSerie.length" :data="serieData" :options="serieOptions" aria-label="Gráfico de ventas en el período" />
+                            <div v-if="!cargando && !ventas.cantidad"
+                                class="absolute inset-0 flex items-center justify-center text-sm text-gray-500 bg-white/70">
+                                Sin ventas en el período seleccionado
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="mt-6 grid grid-cols-1 lg:grid-cols-2 gap-6">
+                        <div>
+                            <h4 class="font-medium text-gray-700 mb-2">Productos más vendidos (unidades)</h4>
+                            <div v-if="productosMasVendidos.length" class="h-56">
+                                <Bar :data="topProductosData" :options="topProductosOptions" aria-label="Productos más vendidos" />
+                            </div>
+                            <p v-else class="h-56 flex items-center justify-center text-sm text-gray-500 border border-dashed rounded-md">
+                                Sin productos vendidos en el período
+                            </p>
+                            <table v-if="productosMasVendidos.length" class="mt-3 w-full text-sm">
+                                <thead>
+                                    <tr class="text-left text-gray-500 border-b">
+                                        <th class="py-1 font-medium">Producto</th>
+                                        <th class="py-1 font-medium text-right">Unidades</th>
+                                        <th class="py-1 font-medium text-right">Ingresos</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <tr v-for="p in productosMasVendidos" :key="p.nombre" class="border-b border-gray-100">
+                                        <td class="py-1">{{ p.nombre }}</td>
+                                        <td class="py-1 text-right tabular-nums">{{ p.cantidad }}</td>
+                                        <td class="py-1 text-right tabular-nums">{{ formatoMoneda(p.ingresos) }}</td>
+                                    </tr>
+                                </tbody>
+                            </table>
+                        </div>
+                        <div>
+                            <h4 class="font-medium text-gray-700 mb-2">Ventas por estado (incluye canceladas)</h4>
+                            <div v-if="estadosVentas.length" class="h-56">
+                                <Bar :data="estadosData" :options="estadosOptions" aria-label="Ventas por estado" />
+                            </div>
+                            <p v-else class="h-56 flex items-center justify-center text-sm text-gray-500 border border-dashed rounded-md">
+                                Sin ventas en el período
+                            </p>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- Clientes -->
+                <section class="bg-white shadow sm:rounded-lg p-6">
+                    <h3 class="text-lg font-semibold mb-4">Clientes</h3>
+                    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+                        <KpiCard titulo="Clientes activos" :valor="clientes.activos" :cargando="cargando"
+                            :detalle="clientes.total ? `${formatoNumero(clientes.activos / clientes.total * 100, 1)}% de ${clientes.total} clientes compró` : 'Compraron en el período'" />
+                        <KpiCard titulo="Clientes inactivos" :valor="clientes.inactivos" :cargando="cargando"
+                            detalle="Sin compras en el período" />
+                        <KpiCard titulo="Clientes nuevos" :valor="clientes.nuevos" :cargando="cargando"
+                            detalle="Registrados dentro del período" />
+                        <KpiCard titulo="Frecuencia de compra" :valor="clientes.frecuenciaCompraDias" :formato="cadaDias" :cargando="cargando"
+                            detalle="Promedio por cliente activo" vacio="Sin clientes activos en el período" />
+                        <KpiCard titulo="Retención de clientes" :valor="clientes.retencion" :formato="porcentaje" :cargando="cargando"
+                            detalle="Clientes anteriores que volvieron a comprar" vacio="No hay clientes con compras anteriores" />
+                    </div>
+                </section>
+
+                <!-- Inventario -->
+                <section class="bg-white shadow sm:rounded-lg p-6">
+                    <h3 class="text-lg font-semibold mb-4">Inventario</h3>
+                    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                        <KpiCard titulo="Valor del inventario" :valor="inventario.valorInventario" :formato="formatoMoneda" :cargando="cargando"
+                            :detalle="`${formatoNumero(inventario.unidadesEnStock, 0)} unidades de producto a precio de venta`" />
+                        <KpiCard titulo="Rotación de inventario" :valor="inventario.rotacion" :formato="(v) => `${formatoNumero(v, 2)} veces`" :cargando="cargando"
+                            detalle="Ventas del período ÷ valor del inventario" vacio="No hay inventario de productos" />
+                        <KpiCard titulo="Días de inventario restante" :valor="inventario.diasInventarioRestante" :formato="(v) => `${formatoNumero(v, 0)} días`" :cargando="cargando"
+                            detalle="Al ritmo de venta de los últimos 30 días" vacio="Sin ventas en los últimos 30 días" />
+                        <KpiCard titulo="Alertas de stock bajo" :valor="inventario.alertasStockBajo" :cargando="cargando"
+                            :alerta="inventario.alertasStockBajo > 0"
+                            :detalle="inventario.alertasStockBajo ? 'Productos o materias primas en o bajo su mínimo' : 'Todo el inventario sobre su mínimo'" />
+                    </div>
+
+                    <div v-if="inventario.alertasStockBajo" class="mt-4 grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
+                        <div v-if="inventario.productosStockBajo?.length">
+                            <h4 class="font-medium text-gray-700 mb-1">⚠ Productos con stock bajo</h4>
+                            <ul class="divide-y divide-gray-100 border rounded-md">
+                                <li v-for="p in inventario.productosStockBajo" :key="p.id" class="flex justify-between px-3 py-1.5">
+                                    <Link :href="route('productos')" class="text-indigo-700 hover:underline">{{ p.nombre }}</Link>
+                                    <span class="tabular-nums text-red-700">{{ p.cantidadDisponible }} / mín. {{ p.stock_minimo }}</span>
+                                </li>
+                            </ul>
+                        </div>
+                        <div v-if="inventario.materiasStockBajo?.length">
+                            <h4 class="font-medium text-gray-700 mb-1">⚠ Materias primas con stock bajo</h4>
+                            <ul class="divide-y divide-gray-100 border rounded-md">
+                                <li v-for="m in inventario.materiasStockBajo" :key="m.id" class="flex justify-between px-3 py-1.5">
+                                    <Link :href="route('materiasPrimas.index')" class="text-indigo-700 hover:underline">{{ m.nombre }}</Link>
+                                    <span class="tabular-nums text-red-700">{{ formatoNumero(m.cantidadDisponible) }} / mín. {{ formatoNumero(m.stock_minimo) }} {{ m.unidadMedida }}</span>
+                                </li>
+                            </ul>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- Finanzas -->
+                <section class="bg-white shadow sm:rounded-lg p-6">
+                    <h3 class="text-lg font-semibold mb-4">Métricas financieras</h3>
+                    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+                        <KpiCard titulo="Ingresos brutos" :valor="finanzas.ingresosBrutos" :formato="formatoMoneda" :cargando="cargando"
+                            detalle="Ventas válidas del período" />
+                        <KpiCard titulo="Costo de materia prima" :valor="finanzas.costoMateriaPrima" :formato="formatoMoneda" :cargando="cargando"
+                            detalle="Según la receta de lo vendido" />
+                        <KpiCard titulo="Ingresos netos" :valor="finanzas.ingresosNetos" :formato="formatoMoneda" :cargando="cargando"
+                            detalle="Ingresos brutos − costo de materia prima" />
+                        <KpiCard titulo="Margen de ganancia" :valor="finanzas.margen" :formato="porcentaje" :cargando="cargando"
+                            detalle="Ingresos netos ÷ ingresos brutos" vacio="Sin ingresos en el período" />
+                        <KpiCard titulo="Gastos en materia prima" :valor="finanzas.gastosMateriaPrima" :formato="formatoMoneda" :cargando="cargando"
+                            detalle="Compras registradas (sin ajustes)" />
+                    </div>
+                    <p v-if="finanzas.productosSinReceta?.length && !cargando" class="mt-3 text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-md px-3 py-2">
+                        ⚠ Se vendieron productos sin receta ({{ finanzas.productosSinReceta.join(', ') }}). Su costo se cuenta como Q0, así que el margen sale más alto de lo real.
+                        <Link :href="route('productos')" class="underline">Agregar receta</Link>
+                    </p>
+                </section>
+
+                <!-- Eficiencia -->
+                <section class="bg-white shadow sm:rounded-lg p-6">
+                    <h3 class="text-lg font-semibold mb-4">Eficiencia operativa</h3>
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <KpiCard titulo="Tiempo promedio hasta completar una venta" :valor="eficiencia.tiempoProcesamientoHoras" :formato="(v) => `${formatoNumero(v, 1)} horas`" :cargando="cargando"
+                            detalle="Desde que se registra hasta que pasa a Completada" vacio="Ninguna venta del período está Completada" />
+                        <KpiCard titulo="Tiempo de reposición de materia prima" :valor="eficiencia.tiempoReposicionDias" :formato="cadaDias" :cargando="cargando"
+                            detalle="Días promedio entre compras de la misma materia prima" vacio="Se necesitan al menos 2 compras de la misma materia prima en el período" />
+                    </div>
+                </section>
             </div>
         </div>
     </AppLayout>

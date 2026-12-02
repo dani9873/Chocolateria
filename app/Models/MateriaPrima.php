@@ -15,6 +15,13 @@ class MateriaPrima extends Model
         'cantidadDisponible',
         'unidadMedida',
         'costoUnitario',
+        'stock_minimo',
+    ];
+
+    protected $casts = [
+        'cantidadDisponible' => 'float',
+        'costoUnitario' => 'float',
+        'stock_minimo' => 'float',
     ];
 
     public function productos()
@@ -25,6 +32,6 @@ class MateriaPrima extends Model
     }
     public function compras()
     {
-        return $this->hasMany(Compra::class);
+        return $this->hasMany(Compra::class, 'materia_prima_id');
     }
 }

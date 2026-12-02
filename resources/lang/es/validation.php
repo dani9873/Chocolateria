@@ -188,6 +188,25 @@ return [
     |
     */
 
-    'attributes' => [],
+    'attributes' => [
+        'telefono' => 'teléfono',
+        'categoria' => 'categoría',
+        'precio' => 'precio',
+        'cantidadDisponible' => 'cantidad disponible',
+        'stock_minimo' => 'stock mínimo',
+        'unidadMedida' => 'unidad de medida',
+        'costoUnitario' => 'costo unitario',
+        'cantidad_por_unidad' => 'cantidad por unidad',
+        'materia_prima_id' => 'materia prima',
+        'producto_id' => 'producto',
+        'cliente_id' => 'cliente',
+        'usuario_id' => 'usuario',
+        'tipoTransaccion' => 'tipo',
+        'descripcion' => 'descripción',
+        'fecha_inicio' => 'fecha inicio',
+        'fecha_fin' => 'fecha fin',
+        'productos.*.id' => 'producto',
+        'productos.*.cantidad' => 'cantidad',
+    ],
 
 ];

@@ -18,6 +18,12 @@ class Producto extends Model
         'cantidadDisponible',
     ];
 
+    protected $casts = [
+        'precio' => 'float',
+        'cantidadDisponible' => 'integer',
+        'stock_minimo' => 'integer',
+    ];
+
     public function materiasPrimas()
     {
         return $this->belongsToMany(MateriaPrima::class, 'producto_materia_prima', 'idProducto', 'idmateriaPrima')
