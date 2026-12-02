@@ -7,10 +7,10 @@ import JetSecondaryButton from '@/Components/SecondaryButton.vue';
 import JetInputLabel from '@/Components/InputLabel.vue';
 import JetInputError from '@/Components/InputError.vue';
 import Paginacion from '@/Components/Paginacion.vue';
+import ExportarMenu from '@/Components/ExportarMenu.vue';
 import { useTabla } from '@/utils/useTabla';
 import {
-    aNumero, formatoMoneda, formatoFechaHora, fechaEnRango, descargarLibro,
-    TIPOS_CLIENTE, diasParaCumple, formatoCumple,
+    aNumero, formatoMoneda, formatoFechaHora, fechaEnRango, TIPOS_CLIENTE, diasParaCumple, formatoCumple,
 } from '@/utils/formato';
 
 const props = defineProps({
@@ -139,8 +139,7 @@ const deleteCliente = (cliente) => {
     }
 };
 
-const exportClientes = () => {
-    descargarLibro([{
+const hojasClientes = () => ([{
         nombre: 'Clientes',
         titulo: 'Chocolatería · Listado de clientes',
         columnas: [
@@ -171,8 +170,7 @@ const exportClientes = () => {
             comprado: aNumero(c.total_comprado),
             saldo: aNumero(c.saldo_pendiente),
         })),
-    }], 'clientes.xlsx');
-};
+    }]);
 </script>
 
 <template>
@@ -198,10 +196,7 @@ const exportClientes = () => {
                             class="inline-flex items-center px-4 py-2 bg-gray-800 border border-transparent rounded-md font-semibold text-xs text-white uppercase tracking-widest hover:bg-gray-700 active:bg-gray-900 focus:outline-none focus:border-gray-900 focus:ring focus:ring-gray-300 disabled:opacity-25 transition">
                             Agregar Cliente
                         </button>
-                        <button type="button" @click="exportClientes" :disabled="!filteredClientes.length"
-                            class="inline-flex items-center px-4 py-2 bg-white border border-gray-300 rounded-md font-semibold text-xs text-gray-700 uppercase tracking-widest shadow-sm hover:text-gray-500 focus:outline-none focus:border-blue-300 focus:ring focus:ring-blue-200 active:text-gray-800 active:bg-gray-50 disabled:opacity-25 transition">
-                            Exportar Clientes
-                        </button>
+                        <ExportarMenu :hojas="hojasClientes" archivo="clientes" :disabled="!filteredClientes.length" />
                     </div>
 
                     <div class="mb-4 grid grid-cols-1 md:grid-cols-5 gap-4 items-end">

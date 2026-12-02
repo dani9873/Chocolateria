@@ -73,3 +73,4 @@ export const formatoCumple = (fechaNacimiento) => {
     const [, m, d] = String(fechaNacimiento).slice(0, 10).split('-');
     return `${d}/${m}`;
 };
+export { descargarPdf } from './pdf';

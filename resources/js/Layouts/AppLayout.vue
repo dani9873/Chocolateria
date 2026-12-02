@@ -7,7 +7,33 @@ import FlashMessages from "@/Components/FlashMessages.vue";
 import Dropdown from "@/Components/Dropdown.vue";
 import DropdownLink from "@/Components/DropdownLink.vue";
 import NavLink from "@/Components/NavLink.vue";
+import NavGrupo from "@/Components/NavGrupo.vue";
 import ResponsiveNavLink from "@/Components/ResponsiveNavLink.vue";
+
+const menu = {
+    ventas: [
+        { etiqueta: 'Ventas', ruta: 'ventas.index' },
+        { etiqueta: 'Clientes', ruta: 'clientes' },
+        { etiqueta: 'Cupones', ruta: 'cupones.index' },
+    ],
+    inventario: [
+        { etiqueta: 'Productos', ruta: 'productos' },
+        { etiqueta: 'Materias primas', ruta: 'materiasPrimas.index' },
+        { etiqueta: 'Producción y lotes', ruta: 'produccion.index' },
+        { etiqueta: 'Conteo físico', ruta: 'conteos.index' },
+    ],
+    compras: [
+        { etiqueta: 'Compras', ruta: 'compras.index' },
+        { etiqueta: 'Órdenes de compra', ruta: 'ordenes-compra.index' },
+        { etiqueta: 'Proveedores', ruta: 'proveedores.index' },
+    ],
+    finanzas: [
+        { etiqueta: 'Gastos de operación', ruta: 'gastos.index' },
+        { etiqueta: 'Metas mensuales', ruta: 'metas.index' },
+        { etiqueta: 'Reportes', ruta: 'reportes.index' },
+    ],
+};
+
 
 defineProps({
     title: String,
@@ -59,24 +85,10 @@ const logout = () => {
                                 <NavLink :href="route('dashboard')" :active="route().current('dashboard')">
                                     Dashboard
                                 </NavLink>
-                                <NavLink :href="route('clientes')" :active="route().current('clientes')">
-                                    Clientes
-                                </NavLink>
-                                <NavLink :href="route('productos')" :active="route().current('productos')">
-                                    Productos
-                                </NavLink>
-                                <NavLink :href="route('materiasPrimas.index')" :active="route().current('materiasPrimas.index')">
-                                    Materias Primas
-                                </NavLink>
-                                <NavLink :href="route('ventas.index')" :active="route().current('ventas.index')">
-                                    Ventas
-                                </NavLink>
-                                <NavLink :href="route('cupones.index')" :active="route().current('cupones.index')">
-                                    Cupones
-                                </NavLink>
-                                <NavLink :href="route('compras.index')" :active="route().current('compras.index')">
-                                    Compras
-                                </NavLink>
+                                <NavGrupo etiqueta="Ventas" :items="menu.ventas" />
+                                <NavGrupo etiqueta="Inventario" :items="menu.inventario" />
+                                <NavGrupo etiqueta="Compras" :items="menu.compras" />
+                                <NavGrupo etiqueta="Finanzas" :items="menu.finanzas" />
                             </div>
                         </div>
 
@@ -271,24 +283,12 @@ const logout = () => {
                         <ResponsiveNavLink :href="route('dashboard')" :active="route().current('dashboard')">
                             Dashboard
                         </ResponsiveNavLink>
-                        <ResponsiveNavLink :href="route('clientes')" :active="route().current('clientes')">
-                            Clientes
-                        </ResponsiveNavLink>
-                        <ResponsiveNavLink :href="route('productos')" :active="route().current('productos')">
-                            Productos
-                        </ResponsiveNavLink>
-                        <ResponsiveNavLink :href="route('materiasPrimas.index')" :active="route().current('materiasPrimas.index')">
-                            Materias Primas
-                        </ResponsiveNavLink>
-                        <ResponsiveNavLink :href="route('ventas.index')" :active="route().current('ventas.index')">
-                            Ventas
-                        </ResponsiveNavLink>
-                        <ResponsiveNavLink :href="route('cupones.index')" :active="route().current('cupones.index')">
-                            Cupones
-                        </ResponsiveNavLink>
-                        <ResponsiveNavLink :href="route('compras.index')" :active="route().current('compras.index')">
-                            Compras
-                        </ResponsiveNavLink>
+                        <template v-for="(items, grupo) in menu" :key="grupo">
+                            <p class="px-4 pt-3 text-xs font-semibold uppercase tracking-wider text-gray-400">{{ grupo }}</p>
+                            <ResponsiveNavLink v-for="item in items" :key="item.ruta" :href="route(item.ruta)" :active="route().current(item.ruta)">
+                                {{ item.etiqueta }}
+                            </ResponsiveNavLink>
+                        </template>
                     </div>
 
                     <!-- Responsive Settings Options -->

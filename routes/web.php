@@ -9,6 +9,13 @@ use App\Http\Controllers\CompraController;
 use App\Http\Controllers\VentaController;
 use App\Http\Controllers\KPIController;
 use App\Http\Controllers\CuponController;
+use App\Http\Controllers\ProveedorController;
+use App\Http\Controllers\OrdenCompraController;
+use App\Http\Controllers\ProduccionController;
+use App\Http\Controllers\ConteoController;
+use App\Http\Controllers\GastoController;
+use App\Http\Controllers\MetaController;
+use App\Http\Controllers\ReporteController;
 
 Route::get('/', function () {
     return Inertia::render('Welcome', [
@@ -61,6 +68,42 @@ Route::middleware([
     Route::post('/ventas/{venta}/convertir', [VentaController::class, 'convertir'])->name('ventas.convertir');
     Route::post('/ventas/{venta}/pagos', [VentaController::class, 'storePago'])->name('ventas.pagos.store');
     Route::delete('/ventas/{venta}/pagos/{pago}', [VentaController::class, 'destroyPago'])->name('ventas.pagos.destroy');
+
+    Route::get('/materiasPrimas/{materiaPrima}/precios', [MateriaPrimaController::class, 'historialPrecios'])->name('materiasPrimas.precios');
+
+    Route::get('/proveedores', [ProveedorController::class, 'index'])->name('proveedores.index');
+    Route::post('/proveedores', [ProveedorController::class, 'store'])->name('proveedores.store');
+    Route::put('/proveedores/{proveedor}', [ProveedorController::class, 'update'])->name('proveedores.update');
+    Route::delete('/proveedores/{proveedor}', [ProveedorController::class, 'destroy'])->name('proveedores.destroy');
+
+    Route::get('/ordenes-compra', [OrdenCompraController::class, 'index'])->name('ordenes-compra.index');
+    Route::post('/ordenes-compra', [OrdenCompraController::class, 'store'])->name('ordenes-compra.store');
+    Route::put('/ordenes-compra/{orden}', [OrdenCompraController::class, 'update'])->name('ordenes-compra.update');
+    Route::post('/ordenes-compra/{orden}/recibir', [OrdenCompraController::class, 'recibir'])->name('ordenes-compra.recibir');
+    Route::post('/ordenes-compra/{orden}/pagar', [OrdenCompraController::class, 'pagar'])->name('ordenes-compra.pagar');
+    Route::post('/ordenes-compra/{orden}/cancelar', [OrdenCompraController::class, 'cancelar'])->name('ordenes-compra.cancelar');
+    Route::delete('/ordenes-compra/{orden}', [OrdenCompraController::class, 'destroy'])->name('ordenes-compra.destroy');
+
+    Route::get('/produccion', [ProduccionController::class, 'index'])->name('produccion.index');
+    Route::post('/produccion', [ProduccionController::class, 'store'])->name('produccion.store');
+    Route::delete('/produccion/{produccion}', [ProduccionController::class, 'destroy'])->name('produccion.destroy');
+
+    Route::get('/conteos', [ConteoController::class, 'index'])->name('conteos.index');
+    Route::post('/conteos', [ConteoController::class, 'store'])->name('conteos.store');
+    Route::put('/conteos/{conteo}', [ConteoController::class, 'guardar'])->name('conteos.guardar');
+    Route::post('/conteos/{conteo}/aplicar', [ConteoController::class, 'aplicar'])->name('conteos.aplicar');
+    Route::delete('/conteos/{conteo}', [ConteoController::class, 'destroy'])->name('conteos.destroy');
+
+    Route::get('/gastos', [GastoController::class, 'index'])->name('gastos.index');
+    Route::post('/gastos', [GastoController::class, 'store'])->name('gastos.store');
+    Route::put('/gastos/{gasto}', [GastoController::class, 'update'])->name('gastos.update');
+    Route::delete('/gastos/{gasto}', [GastoController::class, 'destroy'])->name('gastos.destroy');
+
+    Route::get('/metas', [MetaController::class, 'index'])->name('metas.index');
+    Route::post('/metas', [MetaController::class, 'guardar'])->name('metas.guardar');
+
+    Route::get('/reportes', [ReporteController::class, 'index'])->name('reportes.index');
+    Route::get('/api/reportes', [ReporteController::class, 'datos'])->name('api.reportes');
 
     Route::get('/cupones', [CuponController::class, 'index'])->name('cupones.index');
     Route::post('/cupones', [CuponController::class, 'store'])->name('cupones.store');

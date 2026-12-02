@@ -16,7 +16,7 @@ class CompraController extends Controller
 
     public function index()
     {
-        $compras = Compra::with(['usuario:id,name', 'materiaPrima:id,nombre,unidadMedida'])
+        $compras = Compra::with(['usuario:id,name', 'materiaPrima:id,nombre,unidadMedida', 'proveedor:id,nombre'])
             ->orderByDesc('fecha')
             ->orderByDesc('id')
             ->get();
@@ -31,6 +31,7 @@ class CompraController extends Controller
             'compras' => $compras,
             'materiasPrimas' => MateriaPrima::orderBy('nombre')->get(['id', 'nombre', 'unidadMedida', 'costoUnitario', 'cantidadDisponible']),
             'usuarios' => User::orderBy('name')->get(['id', 'name']),
+            'proveedores' => \App\Models\Proveedor::where('activo', true)->orderBy('nombre')->get(['id', 'nombre']),
             'categorias' => $categorias,
         ]);
     }
@@ -88,6 +89,8 @@ class CompraController extends Controller
             'categoria' => 'required|string|max:255',
             'usuario_id' => 'required|exists:users,id',
             'materia_prima_id' => 'required|exists:materia_primas,id',
+            'proveedor_id' => 'nullable|exists:proveedores,id',
+            'fecha_vencimiento' => 'nullable|date|after_or_equal:fecha',
             // Una compra siempre suma; un ajuste puede ser negativo (merma) pero no cero.
             'cantidad' => $request->input('tipoTransaccion') === 'ajuste'
                 ? 'required|numeric|not_in:0'

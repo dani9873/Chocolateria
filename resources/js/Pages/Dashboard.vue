@@ -9,7 +9,8 @@ import {
     Chart as ChartJS, Title, Tooltip, Legend, LineElement, LinearScale, PointElement,
     CategoryScale, BarElement, Filler,
 } from 'chart.js';
-import { aNumero, formatoMoneda, formatoNumero, formatoFecha, descargarLibro } from '@/utils/formato';
+import { aNumero, formatoMoneda, formatoNumero, formatoFecha } from '@/utils/formato';
+import ExportarMenu from '@/Components/ExportarMenu.vue';
 
 ChartJS.register(Title, Tooltip, Legend, LineElement, LinearScale, PointElement, CategoryScale, BarElement, Filler);
 
@@ -207,8 +208,9 @@ const estadosData = computed(() => ({
 const estadosOptions = barrasHorizontales((v) => `${formatoNumero(v, 0)} venta(s)`);
 
 // ---- Exportar ----
-const exportarDatos = () => {
-    if (!datos.value) return;
+const archivoKpi = computed(() => `kpis_${rango.value?.inicio ?? ''}_a_${rango.value?.fin ?? ''}`);
+const hojasDatos = () => {
+    if (!datos.value) return [];
     const r = rango.value;
     const periodo = `Período: ${formatoFecha(r.inicio)} – ${formatoFecha(r.fin)}`;
     const sd = 'Sin datos';
@@ -230,11 +232,16 @@ const exportarDatos = () => {
         kpi('Inventario', 'Rotación de inventario', inventario.value.rotacion, 'numero'),
         kpi('Inventario', 'Días de inventario restante', inventario.value.diasInventarioRestante, 'numero'),
         kpi('Inventario', 'Alertas de stock bajo', inventario.value.alertasStockBajo, 'entero'),
+        kpi('Inventario', 'Lotes vencidos o por vencer', inventario.value.alertasVencimiento?.length ?? 0, 'entero'),
         kpi('Finanzas', 'Ingresos brutos', finanzas.value.ingresosBrutos, 'moneda'),
         kpi('Finanzas', 'Costo de materia prima vendida', finanzas.value.costoMateriaPrima, 'moneda'),
         kpi('Finanzas', 'Ingresos netos', finanzas.value.ingresosNetos, 'moneda'),
         kpi('Finanzas', 'Margen de ganancia', finanzas.value.margen, 'porcentaje'),
         kpi('Finanzas', 'Gastos en materia prima', finanzas.value.gastosMateriaPrima, 'moneda'),
+        kpi('Finanzas', 'Mano de obra y gastos por unidad vendida', finanzas.value.costoAdicional, 'moneda'),
+        kpi('Finanzas', 'Gastos de operación', finanzas.value.gastosOperacion, 'moneda'),
+        kpi('Finanzas', 'Utilidad operativa', finanzas.value.utilidadOperativa, 'moneda'),
+        kpi('Finanzas', 'Margen operativo', finanzas.value.margenOperativo, 'porcentaje'),
         kpi('Finanzas', 'Cuentas por cobrar', finanzas.value.cuentasPorCobrar?.total ?? 0, 'moneda'),
         kpi('Finanzas', 'Saldo vencido', finanzas.value.cuentasPorCobrar?.vencido ?? 0, 'moneda'),
         kpi('Eficiencia', 'Tiempo de procesamiento de ventas (h)', eficiencia.value.tiempoProcesamientoHoras, 'numero'),
@@ -293,7 +300,7 @@ const exportarDatos = () => {
             filas: estadosVentas.value.map((e) => ({ estado: e.nombre, cantidad: aNumero(e.cantidad) })),
         });
     }
-    descargarLibro(hojas, `kpis_${r.inicio}_a_${r.fin}.xlsx`);
+    return hojas;
 };
 </script>
 
@@ -331,10 +338,7 @@ const exportarDatos = () => {
                             class="inline-flex items-center px-4 py-2 bg-gray-800 border border-transparent rounded-md font-semibold text-xs text-white uppercase tracking-widest hover:bg-gray-700 disabled:opacity-50 transition">
                             {{ cargando ? 'Cargando…' : 'Actualizar' }}
                         </button>
-                        <button type="button" @click="exportarDatos" :disabled="!datos || cargando"
-                            class="ml-auto inline-flex items-center px-4 py-2 bg-white border border-gray-300 rounded-md font-semibold text-xs text-gray-700 uppercase tracking-widest shadow-sm hover:text-gray-500 disabled:opacity-40 transition">
-                            Exportar a Excel
-                        </button>
+                        <div class="ml-auto"><ExportarMenu :hojas="hojasDatos" :archivo="archivoKpi" :disabled="!datos || cargando" etiqueta="Exportar" /></div>
                     </div>
                     <p v-if="descripcionRango" class="mt-2 text-xs text-gray-500">{{ descripcionRango }}</p>
                     <p v-if="error" class="mt-2 text-sm text-red-700" role="alert">
@@ -454,9 +458,25 @@ const exportarDatos = () => {
                             detalle="Ventas del período ÷ valor del inventario" vacio="No hay inventario de productos" />
                         <KpiCard titulo="Días de inventario restante" :valor="inventario.diasInventarioRestante" :formato="(v) => `${formatoNumero(v, 0)} días`" :cargando="cargando"
                             detalle="Al ritmo de venta de los últimos 30 días" vacio="Sin ventas en los últimos 30 días" />
+                        <KpiCard titulo="Lotes por vencer" :valor="inventario.alertasVencimiento?.length ?? 0" :cargando="cargando"
+                            :alerta="(inventario.alertasVencimiento?.length ?? 0) > 0"
+                            :detalle="(inventario.alertasVencimiento?.length ?? 0) ? 'Vencidos o que vencen en 14 días' : 'Ningún lote próximo a vencer'" />
                         <KpiCard titulo="Alertas de stock bajo" :valor="inventario.alertasStockBajo" :cargando="cargando"
                             :alerta="inventario.alertasStockBajo > 0"
                             :detalle="inventario.alertasStockBajo ? 'Productos o materias primas en o bajo su mínimo' : 'Todo el inventario sobre su mínimo'" />
+                    </div>
+
+                    <div v-if="inventario.alertasVencimiento?.length" class="mt-4 text-sm">
+                        <h4 class="font-medium text-gray-700 mb-1">⏳ Lotes vencidos o por vencer
+                            <Link :href="route('produccion.index')" class="ml-2 text-xs text-indigo-600 hover:underline">Ver producción y lotes</Link></h4>
+                        <ul class="divide-y divide-gray-100 border rounded-md">
+                            <li v-for="(l, i) in inventario.alertasVencimiento" :key="i" class="flex justify-between px-3 py-1.5">
+                                <span>{{ l.nombre }} <span class="text-xs text-gray-400">({{ l.lote }})</span></span>
+                                <span class="tabular-nums" :class="l.estado === 'vencido' ? 'text-red-700 font-semibold' : 'text-amber-700'">
+                                    {{ formatoNumero(l.restante) }} {{ l.unidad }} · {{ l.estado === 'vencido' ? `vencido hace ${Math.abs(l.dias)} d` : `vence en ${l.dias} d (${formatoFecha(l.vence)})` }}
+                                </span>
+                            </li>
+                        </ul>
                     </div>
 
                     <div v-if="inventario.alertasStockBajo" class="mt-4 grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
@@ -481,10 +501,38 @@ const exportarDatos = () => {
                     </div>
                 </section>
 
+                <!-- Meta del mes -->
+                <section class="bg-white shadow sm:rounded-lg p-6">
+                    <div class="flex items-center justify-between mb-3">
+                        <h3 class="text-lg font-semibold">Meta de ventas del mes</h3>
+                        <Link :href="route('metas.index')" class="text-sm text-indigo-600 hover:underline">{{ d.meta ? 'Ajustar metas' : 'Definir metas' }}</Link>
+                    </div>
+                    <div v-if="cargando && !datos" class="h-8 w-full rounded bg-gray-200 animate-pulse"></div>
+                    <p v-else-if="!d.meta" class="text-sm text-gray-500">No hay una meta definida para este mes. Defínela para ver el avance y la proyección.</p>
+                    <div v-else>
+                        <div class="flex flex-wrap justify-between gap-2 text-sm text-gray-600 mb-1">
+                            <span>{{ d.meta.mes }}: <strong class="text-gray-900">{{ formatoMoneda(d.meta.real) }}</strong> de {{ formatoMoneda(d.meta.meta) }}</span>
+                            <span class="font-semibold" :class="d.meta.porcentaje >= 100 ? 'text-green-700' : 'text-gray-800'">{{ d.meta.porcentaje.toFixed(1) }}%</span>
+                        </div>
+                        <div class="h-3 rounded bg-gray-200 overflow-hidden">
+                            <div class="h-3 rounded" :class="d.meta.porcentaje >= 100 ? 'bg-green-500' : d.meta.proyeccion >= d.meta.meta ? 'bg-blue-500' : 'bg-amber-400'"
+                                :style="{ width: Math.min(100, d.meta.porcentaje) + '%' }"></div>
+                        </div>
+                        <p class="mt-2 text-sm text-gray-600">
+                            <template v-if="d.meta.porcentaje >= 100">🎉 ¡Meta cumplida!</template>
+                            <template v-else>
+                                Faltan <strong>{{ formatoMoneda(d.meta.faltante) }}</strong> en {{ d.meta.diasRestantes }} día(s).
+                                Al ritmo actual cerrarías en <strong :class="d.meta.proyeccion >= d.meta.meta ? 'text-green-700' : 'text-amber-700'">{{ formatoMoneda(d.meta.proyeccion) }}</strong>
+                                ({{ d.meta.proyeccion >= d.meta.meta ? 'cumples la meta' : 'por debajo de la meta' }}).
+                            </template>
+                        </p>
+                    </div>
+                </section>
+
                 <!-- Finanzas -->
                 <section class="bg-white shadow sm:rounded-lg p-6">
                     <h3 class="text-lg font-semibold mb-4">Métricas financieras</h3>
-                    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
                         <KpiCard titulo="Ingresos brutos" :valor="finanzas.ingresosBrutos" :formato="formatoMoneda" :cargando="cargando"
                             detalle="Ventas válidas del período" />
                         <KpiCard titulo="Costo de materia prima" :valor="finanzas.costoMateriaPrima" :formato="formatoMoneda" :cargando="cargando"
@@ -495,6 +543,12 @@ const exportarDatos = () => {
                             detalle="Ingresos netos ÷ ingresos brutos" vacio="Sin ingresos en el período" />
                         <KpiCard titulo="Gastos en materia prima" :valor="finanzas.gastosMateriaPrima" :formato="formatoMoneda" :cargando="cargando"
                             detalle="Compras registradas (sin ajustes)" />
+                        <KpiCard titulo="Gastos de operación" :valor="finanzas.gastosOperacion" :formato="formatoMoneda" :cargando="cargando"
+                            detalle="Alquiler, sueldos, servicios... (módulo Gastos)" />
+                        <KpiCard titulo="Utilidad operativa" :valor="finanzas.utilidadOperativa" :formato="formatoMoneda" :cargando="cargando"
+                            :alerta="(finanzas.utilidadOperativa ?? 0) < 0" detalle="Ingresos − materia prima − mano de obra − gastos" />
+                        <KpiCard titulo="Margen operativo" :valor="finanzas.margenOperativo" :formato="porcentaje" :cargando="cargando"
+                            detalle="Utilidad operativa ÷ ingresos" vacio="Sin ingresos en el período" />
                         <KpiCard titulo="Cuentas por cobrar" :valor="finanzas.cuentasPorCobrar?.total ?? 0" :formato="formatoMoneda" :cargando="cargando"
                             :detalle="`${finanzas.cuentasPorCobrar?.ventas ?? 0} venta(s) con saldo pendiente (a hoy)`" />
                         <KpiCard titulo="Saldo vencido" :valor="finanzas.cuentasPorCobrar?.vencido ?? 0" :formato="formatoMoneda" :cargando="cargando"

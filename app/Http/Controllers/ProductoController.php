@@ -5,6 +5,8 @@ namespace App\Http\Controllers;
 use App\Models\Producto;
 use App\Models\MateriaPrima;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 
 class ProductoController extends Controller
@@ -22,7 +24,7 @@ class ProductoController extends Controller
 
     public function store(Request $request)
     {
-        $validated = $request->validate($this->rules());
+        $validated = $this->datos($request);
         Producto::create($validated);
 
         return redirect()->route('productos')->with('success', 'Producto creado exitosamente.');
@@ -30,8 +32,9 @@ class ProductoController extends Controller
 
     public function update(Request $request, $id)
     {
-        $validated = $request->validate($this->rules());
-        Producto::findOrFail($id)->update($validated);
+        $producto = Producto::findOrFail($id);
+        $validated = $this->datos($request, $producto);
+        $producto->update($validated);
 
         return redirect()->route('productos')->with('success', 'Producto actualizado exitosamente.');
     }
@@ -48,6 +51,7 @@ class ProductoController extends Controller
             );
         }
 
+        if ($producto->imagen) Storage::disk('public')->delete($producto->imagen);
         $producto->delete();
 
         return redirect()->route('productos')->with('success', 'Producto eliminado exitosamente.');
@@ -77,14 +81,37 @@ class ProductoController extends Controller
         return redirect()->route('productos')->with('success', 'Materia prima quitada de la receta.');
     }
 
-    private function rules(): array
+    /** Valida y arma los datos; guarda o reemplaza la imagen en storage/app/public/productos. */
+    private function datos(Request $request, ?Producto $producto = null): array
     {
-        return [
+        $validated = $request->validate([
             'nombre' => 'required|string|max:255',
+            'sku' => ['nullable', 'string', 'max:40', Rule::unique('productos', 'sku')->ignore($producto?->id)],
+            'codigo_barras' => 'nullable|string|max:40',
             'categoria' => 'required|string|max:255',
             'precio' => 'required|numeric|min:0',
+            'costo_adicional' => 'nullable|numeric|min:0',
+            'vida_util_dias' => 'nullable|integer|min:1|max:3650',
             'stock_minimo' => 'required|integer|min:0',
             'cantidadDisponible' => 'required|integer|min:0',
-        ];
+            'imagen' => 'nullable|image|mimes:jpg,jpeg,png,webp|max:2048',
+        ], [
+            'imagen.image' => 'El archivo debe ser una imagen (JPG, PNG o WEBP).',
+            'imagen.max' => 'La imagen no puede pesar más de 2 MB.',
+            'sku.unique' => 'Ya existe un producto con ese SKU.',
+        ]);
+
+        $validated['costo_adicional'] = $validated['costo_adicional'] ?? 0;
+        unset($validated['imagen']);
+
+        if ($request->hasFile('imagen')) {
+            if ($producto?->imagen) Storage::disk('public')->delete($producto->imagen);
+            $validated['imagen'] = $request->file('imagen')->store('productos', 'public');
+        } elseif ($producto && $request->boolean('quitar_imagen')) {
+            if ($producto->imagen) Storage::disk('public')->delete($producto->imagen);
+            $validated['imagen'] = null;
+        }
+
+        return $validated;
     }
 }

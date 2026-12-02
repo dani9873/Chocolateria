@@ -6,7 +6,9 @@ use App\Models\Cliente;
 use App\Models\Compra;
 use App\Models\MateriaPrima;
 use App\Models\Producto;
+use App\Models\Gasto;
 use App\Models\Venta;
+use App\Support\Vencimientos;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -42,6 +44,12 @@ class KPIController extends Controller
         $costoMateriaPrima = $this->costoMateriaPrima($inicio, $fin);
         $clientes = $this->kpisClientes($ventasPeriodo, $inicio, $fin, $dias);
 
+        // Mano de obra y gastos por unidad de lo vendido, y gastos de operación (alquiler, sueldos, luz...).
+        $costoAdicional = round((float) $this->lineasVendidas($inicio, $fin)
+            ->sum(DB::raw('venta_producto.cantidad * productos.costo_adicional')), 2);
+        $gastosOperacion = round((float) Gasto::whereBetween('fecha', [$inicio->toDateString(), $fin->toDateString()])->sum('monto'), 2);
+        $utilidadOperativa = round($totalVentas - $costoMateriaPrima['costo'] - $costoAdicional - $gastosOperacion, 2);
+
         return response()->json([
             'rango' => [
                 'periodo' => $periodo,
@@ -71,6 +79,10 @@ class KPIController extends Controller
             'inventario' => $this->kpisInventario($totalVentas),
             'finanzas' => [
                 'cuentasPorCobrar' => $this->cuentasPorCobrar(),
+                'costoAdicional' => $costoAdicional,
+                'gastosOperacion' => $gastosOperacion,
+                'utilidadOperativa' => $utilidadOperativa,
+                'margenOperativo' => $totalVentas > 0 ? round($utilidadOperativa / $totalVentas * 100, 2) : null,
                 'ingresosBrutos' => $totalVentas,
                 'costoMateriaPrima' => $costoMateriaPrima['costo'],
                 'productosSinReceta' => $costoMateriaPrima['productosSinReceta'],
@@ -85,6 +97,7 @@ class KPIController extends Controller
                     2
                 ),
             ],
+            'meta' => \App\Http\Controllers\MetaController::avanceMesActual(),
             'eficiencia' => [
                 'tiempoProcesamientoHoras' => $this->tiempoProcesamientoVentas($inicio, $fin),
                 'tiempoReposicionDias' => $this->tiempoReposicion($inicio, $fin),
@@ -99,7 +112,7 @@ class KPIController extends Controller
     /**
      * Fechas explícitas tienen prioridad; si no, el rango sale del período elegido.
      */
-    private function resolverRango(Request $request): array
+    public function resolverRango(Request $request): array
     {
         $hoy = Carbon::now();
 
@@ -155,7 +168,7 @@ class KPIController extends Controller
             ->select('estado_venta_venta.idventa');
     }
 
-    private function lineasVendidas(Carbon $inicio, Carbon $fin)
+    public function lineasVendidas(Carbon $inicio, Carbon $fin)
     {
         return DB::table('venta_producto')
             ->join('ventas', 'ventas.id', '=', 'venta_producto.idventa')
@@ -250,6 +263,7 @@ class KPIController extends Controller
                 ? (int) floor($unidadesEnStock / ($unidadesVendidas30 / 30))
                 : null,
             'alertasStockBajo' => $productosStockBajo->count() + $materiasStockBajo->count(),
+            'alertasVencimiento' => Vencimientos::alertas(),
             'productosStockBajo' => $productosStockBajo,
             'materiasStockBajo' => $materiasStockBajo,
         ];

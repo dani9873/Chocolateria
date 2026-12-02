@@ -4,7 +4,13 @@ namespace Database\Seeders;
 
 use App\Models\Cliente;
 use App\Models\Compra;
+use App\Models\Conteo;
 use App\Models\Cupon;
+use App\Models\Gasto;
+use App\Models\Meta;
+use App\Models\OrdenCompra;
+use App\Models\Produccion;
+use App\Models\Proveedor;
 use App\Models\EstadoVenta;
 use App\Models\MateriaPrima;
 use App\Models\Pago;
@@ -128,8 +134,15 @@ class DemoSeeder extends Seeder
                 ['Caja de regalo premium', 'Regalos', 210.00, 8, 5, ['cacao' => 0.25, 'crema' => 0.1, 'almendra' => 0.08, 'vainilla' => 0.005, 'cajas' => 2]],
             ];
             $productos = collect($defs)->map(function ($d) use ($mps) {
+                static $n = 0;
+                $n++;
+                $vida = ['Barras' => 180, 'Bombones' => 45, 'Bebidas' => 240, 'Cacao' => 365, 'Repostería' => 270, 'Regalos' => 90][$d[1]];
                 $p = Producto::create([
                     'nombre' => $d[0], 'categoria' => $d[1], 'precio' => $d[2],
+                    'sku' => 'CHOC-' . str_pad((string) $n, 3, '0', STR_PAD_LEFT),
+                    'codigo_barras' => '74010001' . str_pad((string) ($n * 7), 5, '0', STR_PAD_LEFT),
+                    'costo_adicional' => $d[2] > 100 ? 12.00 : 3.00, // mano de obra por unidad
+                    'vida_util_dias' => $vida,
                     'cantidadDisponible' => $d[3], 'stock_minimo' => $d[4],
                 ]);
                 foreach ($d[5] as $clave => $cantidad) {
@@ -139,7 +152,20 @@ class DemoSeeder extends Seeder
             });
 
             // ---- Compras de materia prima: una por mes y materia, desde enero del año anterior ----
-            $proveedores = ['Cooperativa Cacao Maya', 'Distribuidora La Pradera', 'Importadora Gourmet GT', 'Finca El Quetzal'];
+            $proveedoresDef = [
+                ['Cooperativa Cacao Maya', 'Rosa Tzoc', '7765-4410', 'ventas@cacaomaya.example.com', '1234567-8', 'Cobán, Alta Verapaz', 15, 'Pago a 15 días. Pedido mínimo 20 kg de cacao.'],
+                ['Distribuidora La Pradera', 'Jorge Ordóñez', '2234-5566', 'pedidos@lapradera.example.com', '2345678-9', 'Zona 12, Ciudad de Guatemala', 30, 'Crédito a 30 días. Entrega los martes y viernes.'],
+                ['Importadora Gourmet GT', 'Claudia Ríos', '2360-9087', 'cr@gourmetgt.example.com', '3456789-0', 'Zona 10, Ciudad de Guatemala', 0, 'Pago al contado. Descuento 3% por pedidos mayores a Q2,000.'],
+                ['Finca El Quetzal', 'Mario Barrios', '5544-3322', 'finca@elquetzal.example.com', '4567890-1', 'Antigua Guatemala', 8, 'Café y almendras de temporada. Pago a 8 días.'],
+            ];
+            $provModelos = collect($proveedoresDef)->map(fn ($p) => Proveedor::create([
+                'nombre' => $p[0], 'contacto' => $p[1], 'telefono' => $p[2], 'email' => $p[3], 'nit' => $p[4],
+                'direccion' => $p[5], 'dias_credito' => $p[6], 'condiciones' => $p[7], 'activo' => true,
+            ]));
+            $proveedores = array_column($proveedoresDef, 0);
+            // Días de vida útil de cada materia prima desde la compra (null = no vence).
+            $vidaMp = ['Cacao en grano' => 540, 'Manteca de cacao' => 365, 'Azúcar' => 730, 'Leche en polvo' => 240, 'Crema de leche' => 14,
+                'Almendras' => 270, 'Café de Antigua molido' => 150, 'Esencia de vainilla' => 720, 'Cajas de empaque' => null];
             foreach ($mps->values() as $i => $mp) {
                 for ($mes = $mesesAtras; $mes >= 0; $mes--) {
                     $dia = $mes === 0 ? 1 + ($i % 2) : min(3 + $i * 2, 27);
@@ -155,6 +181,8 @@ class DemoSeeder extends Seeder
                         'usuario_id' => $usuarios[($i + $mes) % 2],
                         'materia_prima_id' => $mp->id,
                         'cantidad' => $cantidad,
+                        'proveedor_id' => $provModelos[($i + $mes) % 4]->id,
+                        'fecha_vencimiento' => ($vidaMp[$mp->nombre] ?? null) ? $fecha->copy()->addDays($vidaMp[$mp->nombre])->toDateString() : null,
                     ]);
                 }
             }
@@ -182,12 +210,117 @@ class DemoSeeder extends Seeder
 
             // ---- Pedidos por encargo y cotizaciones recientes ----
             $this->crearEncargosYCotizaciones($hoy, $clientes, $productos, $usuarios, $estados);
+
+            // ---- Producción, órdenes de compra, gastos, metas y conteos ----
+            $this->crearOperacion($hoy, $desde, $productos, $mps, $provModelos, $usuarios);
         });
 
         $this->command?->info(sprintf(
             'Demo cargada: %d clientes, %d materias primas, %d productos, %d cupones, %d compras/ajustes, %d ventas/pedidos/cotizaciones, %d pagos.',
             Cliente::count(), MateriaPrima::count(), Producto::count(), Cupon::count(), Compra::count(), Venta::count(), Pago::count()
         ));
+    }
+
+    private function crearOperacion(Carbon $hoy, Carbon $desde, $productos, $mps, $proveedores, array $usuarios): void
+    {
+        // Producciones (lotes): cada producto cada ~3 semanas durante los últimos 6 meses.
+        // Los productos casi vencidos se fuerzan para que las alertas tengan algo que mostrar.
+        $ultimaProduccion = ['Bombones surtidos x24' => 38, 'Caja de trufas x12' => 20];
+        foreach ($productos as $i => $p) {
+            $p->load('materiasPrimas');
+            $dias = $ultimaProduccion[$p->nombre] ?? mt_rand(3, 25);
+            for (; $dias <= 180; $dias += mt_rand(17, 26)) {
+                $fecha = $hoy->copy()->subDays($dias);
+                $cantidad = $p->precio > 100 ? mt_rand(12, 30) : mt_rand(40, 120);
+                $consumo = $p->materiasPrimas->map(fn ($mp) => [
+                    'materia_prima_id' => $mp->id, 'cantidad' => round($mp->pivot->cantidad_por_unidad * $cantidad, 3),
+                ])->all();
+                Produccion::create([
+                    'producto_id' => $p->id, 'cantidad' => $cantidad, 'fecha' => $fecha->toDateString(),
+                    'lote' => 'L' . $fecha->format('ymd') . '-' . str_pad((string) $p->id, 2, '0', STR_PAD_LEFT),
+                    'fecha_vencimiento' => $fecha->copy()->addDays($p->vida_util_dias)->toDateString(),
+                    'costo_materia' => round($p->costoReceta() * $cantidad, 2),
+                    'consumo' => $consumo, 'usuario_id' => $usuarios[$i % 2],
+                ]);
+            }
+        }
+
+        // Órdenes de compra: [proveedor, días desde hoy de la orden, estado, días de recepción, pago (días desde hoy), [materia => [cantidad, costo]]]
+        $ordenes = [
+            [0, -75, 'recibida', -68, -60, ['cacao' => [40, 61.5], 'manteca' => [8, 94]]],
+            [1, -48, 'recibida', -45, -17, ['azucar' => [60, 7.4], 'leche' => [10, 47.5], 'cajas' => [200, 4.4]]],
+            [2, -22, 'recibida', -19, null, ['almendra' => [12, 86], 'vainilla' => [2, 182]]],   // por pagar, vencida (pago de contado)
+            [3, -12, 'recibida', -10, null, ['cafe' => [8, 71]]],                                  // por pagar, en plazo
+            [1, -3, 'pedida', null, null, ['crema' => [20, 28.5], 'azucar' => [50, 7.5]]],        // en camino
+            [0, -9, 'pedida', null, null, ['cacao' => [50, 62]]],                                  // atrasada
+            [2, -30, 'cancelada', null, null, ['almendra' => [5, 90]]],
+        ];
+        foreach ($ordenes as $n => [$prov, $off, $estado, $recep, $pago, $items]) {
+            $fecha = $hoy->copy()->addDays($off);
+            $total = collect($items)->sum(fn ($v) => $v[0] * $v[1]);
+            $orden = OrdenCompra::create([
+                'numero' => 'OC-' . str_pad((string) ($n + 1), 4, '0', STR_PAD_LEFT), 'proveedor_id' => $proveedores[$prov]->id,
+                'fecha' => $fecha->toDateString(), 'fecha_esperada' => $fecha->copy()->addDays(7)->toDateString(), 'estado' => $estado,
+                'fecha_recepcion' => $recep !== null ? $hoy->copy()->addDays($recep)->toDateString() : null,
+                'pagada_at' => $pago !== null ? $hoy->copy()->addDays($pago)->toDateString() : null,
+                'metodo_pago' => $pago !== null ? 'transferencia' : null, 'total' => round($total, 2),
+                'usuario_id' => $usuarios[$n % 2], 'notas' => $estado === 'pedida' ? 'Confirmado por teléfono.' : null,
+            ]);
+            foreach ($items as $clave => [$cantidad, $costo]) {
+                $orden->items()->create(['materia_prima_id' => $mps[$clave]->id, 'cantidad' => $cantidad, 'costo_unitario' => $costo]);
+                if ($estado === 'recibida') {
+                    Compra::create([
+                        'tipoTransaccion' => 'compra', 'monto' => round($cantidad * $costo, 2), 'descripcion' => 'Orden ' . $orden->numero,
+                        'fecha' => $orden->fecha_recepcion->toDateString(), 'categoria' => $mps[$clave]->unidadMedida === 'unidad' ? 'Empaque' : 'Materia prima',
+                        'usuario_id' => $usuarios[$n % 2], 'materia_prima_id' => $mps[$clave]->id, 'cantidad' => $cantidad,
+                        'proveedor_id' => $orden->proveedor_id, 'orden_compra_id' => $orden->id,
+                    ]);
+                }
+            }
+        }
+
+        // Gastos de operación mensuales.
+        $cursor = $desde->copy()->startOfMonth();
+        while ($cursor->lte($hoy)) {
+            $mensuales = [
+                ['Alquiler', 'Alquiler del local', 1500, 1],
+                ['Servicios (luz, agua, internet)', 'Luz, agua e internet', mt_rand(330, 430), 6],
+                ['Sueldos', 'Sueldo auxiliar de producción', 2200, 27],
+                ['Transporte y combustible', 'Combustible y entregas', mt_rand(180, 300), 15],
+            ];
+            if (mt_rand(1, 100) <= 50) $mensuales[] = ['Marketing', 'Publicidad en redes sociales', mt_rand(150, 400), 10];
+            if (mt_rand(1, 100) <= 25) $mensuales[] = ['Mantenimiento', 'Mantenimiento de equipo (temperadora)', mt_rand(200, 500), 20];
+            foreach ($mensuales as [$categoria, $descripcion, $monto, $dia]) {
+                $fecha = $cursor->copy()->day(min($dia, $cursor->daysInMonth));
+                if ($fecha->gt($hoy)) continue;
+                Gasto::create(['fecha' => $fecha->toDateString(), 'categoria' => $categoria, 'descripcion' => $descripcion,
+                    'monto' => $monto, 'usuario_id' => $usuarios[0]]);
+            }
+            $cursor->addMonth();
+        }
+
+        // Metas mensuales del año anterior y del actual (más alta en diciembre).
+        foreach ([$hoy->year - 1 => 9000, $hoy->year => 11000] as $anio => $base) {
+            foreach (range(1, 12) as $mes) {
+                Meta::create(['anio' => $anio, 'mes' => $mes, 'monto' => $mes === 12 ? $base * 1.5 : $base]);
+            }
+        }
+
+        // Conteos: uno de materias primas ya aplicado y uno de productos en borrador.
+        $aplicado = Conteo::create(['tipo' => 'materia_prima', 'fecha' => $hoy->copy()->subDays(30)->toDateString(), 'estado' => 'aplicado',
+            'aplicado_at' => $hoy->copy()->subDays(30), 'usuario_id' => $usuarios[0], 'notas' => 'Conteo mensual de bodega.']);
+        foreach ($mps->values() as $i => $mp) {
+            $dif = [0, 0, -0.5, 0, -0.3, 0, 0.2, 0, -4][$i];
+            $aplicado->items()->create(['item_id' => $mp->id, 'item_nombre' => $mp->nombre, 'unidad' => $mp->unidadMedida,
+                'cantidad_sistema' => $mp->cantidadDisponible, 'cantidad_contada' => $mp->cantidadDisponible + $dif, 'valor_unitario' => $mp->costoUnitario]);
+        }
+        $borrador = Conteo::create(['tipo' => 'producto', 'fecha' => $hoy->toDateString(), 'estado' => 'borrador', 'usuario_id' => $usuarios[1],
+            'notas' => 'Conteo de vitrina y bodega de producto terminado.']);
+        foreach ($productos as $i => $p) {
+            $borrador->items()->create(['item_id' => $p->id, 'item_nombre' => $p->nombre, 'unidad' => 'unidad', 'cantidad_sistema' => $p->cantidadDisponible,
+                'cantidad_contada' => $i < 6 ? $p->cantidadDisponible - ($i === 2 ? 2 : 0) : null,
+                'valor_unitario' => round($p->costoReceta() + $p->costo_adicional, 2)]);
+        }
     }
 
     /** Precio de lista a la fecha: el año anterior los precios eran ~5% más bajos. */
@@ -200,7 +333,9 @@ class DemoSeeder extends Seeder
     private function lineas($productos, Carbon $fecha, Carbon $hoy, int $maxProductos = 3, int $multiplicador = 1): array
     {
         $lineas = [];
-        foreach ($productos->shuffle()->take(mt_rand(1, $maxProductos)) as $p) {
+        // La tableta de cacao puro dejó de venderse hace meses (producto sin rotación).
+        $vendibles = $productos->filter(fn ($p) => $p->nombre !== 'Tableta de cacao puro 200g' || $fecha->diffInDays($hoy) >= 90);
+        foreach ($vendibles->shuffle()->take(mt_rand(1, $maxProductos)) as $p) {
             $lineas[$p->id] = [
                 'cantidad' => mt_rand(1, $p->precio > 100 ? 2 : 6) * $multiplicador,
                 'precio_unitario' => $this->precioA($p, $fecha, $hoy),
@@ -222,7 +357,9 @@ class DemoSeeder extends Seeder
             default => 'Completada',
         };
 
-        $cliente = $clientes->filter(fn ($c) => $c->created_at->lte($fecha))->whenEmpty(fn () => $clientes->take(1))->random();
+        // Dos clientes dejaron de comprar hace tiempo (para el reporte de clientes por recuperar).
+        $inactivos = ['Luis Pérez' => 70, 'Diego Alvarado' => 100];
+        $cliente = $clientes->filter(fn ($c) => $c->created_at->lte($fecha) && $dias >= ($inactivos[$c->nombre] ?? 0))->whenEmpty(fn () => $clientes->take(1))->random();
         $lineas = $this->lineas($productos, $fecha, $hoy);
 
         // Descuento habitual del cliente y, a veces, un cupón vigente a esa fecha.

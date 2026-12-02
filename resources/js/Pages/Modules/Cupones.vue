@@ -7,8 +7,9 @@ import JetSecondaryButton from '@/Components/SecondaryButton.vue';
 import JetInputLabel from '@/Components/InputLabel.vue';
 import JetInputError from '@/Components/InputError.vue';
 import Paginacion from '@/Components/Paginacion.vue';
+import ExportarMenu from '@/Components/ExportarMenu.vue';
 import { useTabla } from '@/utils/useTabla';
-import { aNumero, formatoMoneda, formatoFecha, hoyISO, descargarLibro } from '@/utils/formato';
+import { aNumero, formatoMoneda, formatoFecha, hoyISO } from '@/utils/formato';
 
 const props = defineProps({
     cupones: { type: Array, default: () => [] },
@@ -127,8 +128,7 @@ const deleteCupon = (cupon) => {
     }
 };
 
-const exportCupones = () => {
-    descargarLibro([{
+const hojasCupones = () => ([{
         nombre: 'Cupones',
         titulo: 'Chocolatería · Cupones de descuento',
         columnas: [
@@ -151,8 +151,7 @@ const exportCupones = () => {
             limite: c.usos_maximos ?? 'Sin límite',
             estado: estadoDe(c),
         })),
-    }], 'cupones.xlsx');
-};
+    }]);
 </script>
 
 <template>
@@ -169,10 +168,7 @@ const exportCupones = () => {
                             class="inline-flex items-center px-4 py-2 bg-gray-800 border border-transparent rounded-md font-semibold text-xs text-white uppercase tracking-widest hover:bg-gray-700 transition">
                             Agregar Cupón
                         </button>
-                        <button type="button" @click="exportCupones" :disabled="!filtrados.length"
-                            class="inline-flex items-center px-4 py-2 bg-white border border-gray-300 rounded-md font-semibold text-xs text-gray-700 uppercase tracking-widest shadow-sm hover:text-gray-500 disabled:opacity-25 transition">
-                            Exportar Cupones
-                        </button>
+                        <ExportarMenu :hojas="hojasCupones" archivo="cupones" :disabled="!filtrados.length" />
                     </div>
 
                     <div class="mb-4 grid grid-cols-1 md:grid-cols-3 gap-4">

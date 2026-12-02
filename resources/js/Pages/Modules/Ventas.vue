@@ -8,10 +8,11 @@ import JetSecondaryButton from '@/Components/SecondaryButton.vue';
 import JetInputLabel from '@/Components/InputLabel.vue';
 import JetInputError from '@/Components/InputError.vue';
 import Paginacion from '@/Components/Paginacion.vue';
+import ExportarMenu from '@/Components/ExportarMenu.vue';
 import { Line } from 'vue-chartjs';
 import { Chart as ChartJS, Title, Tooltip, Legend, LineElement, LinearScale, PointElement, CategoryScale, Filler } from 'chart.js';
 import { useTabla } from '@/utils/useTabla';
-import { aNumero, formatoMoneda, formatoFecha, formatoFechaHora, fechaEnRango, hoyISO, descargarLibro } from '@/utils/formato';
+import { aNumero, formatoMoneda, formatoFecha, formatoFechaHora, fechaEnRango, hoyISO } from '@/utils/formato';
 
 ChartJS.register(Title, Tooltip, Legend, LineElement, LinearScale, PointElement, CategoryScale, Filler);
 
@@ -392,8 +393,7 @@ const descuentosVenta = (v) => aNumero(v.descuento_monto) + aNumero(v.descuento_
 const lineaDetalle = (p) => redondear(aNumero(p.pivot.precio_unitario ?? p.precio) * aNumero(p.pivot.cantidad) * (1 - aNumero(p.pivot.descuento_porcentaje) / 100));
 const descuentoLineas = (v) => redondear(v.productos.reduce((s, p) => s + aNumero(p.pivot.precio_unitario ?? p.precio) * aNumero(p.pivot.cantidad), 0) - aNumero(v.subtotal));
 
-const exportVentas = () => {
-    descargarLibro([{
+const hojasVentas = () => ([{
         nombre: 'Ventas',
         titulo: 'Chocolatería · Registro de ventas, pedidos y cotizaciones',
         columnas: [
@@ -436,8 +436,7 @@ const exportVentas = () => {
             estado: esCotizacion(v) ? 'Cotización' : estadoDe(v)?.nombre ?? 'Sin estado',
             usuario: v.usuario?.name ?? '',
         })),
-    }], 'ventas.xlsx');
-};
+    }]);
 
 // ---- Gráfico ----
 const hayVentasEnGrafico = computed(() => props.ventasPorMes.some((m) => aNumero(m.total) > 0));
@@ -512,10 +511,7 @@ const chartOptions = {
                                 Cotización
                             </button>
                         </div>
-                        <button type="button" @click="exportVentas" :disabled="!filteredVentas.length"
-                            class="inline-flex items-center px-4 py-2 bg-white border border-gray-300 rounded-md font-semibold text-xs text-gray-700 uppercase tracking-widest shadow-sm hover:text-gray-500 focus:outline-none focus:border-blue-300 focus:ring focus:ring-blue-200 active:text-gray-800 active:bg-gray-50 disabled:opacity-25 transition">
-                            Exportar Ventas
-                        </button>
+                        <ExportarMenu :hojas="hojasVentas" archivo="ventas" :disabled="!filteredVentas.length" />
                     </div>
 
                     <div class="mb-4 grid grid-cols-1 md:grid-cols-4 lg:grid-cols-9 gap-3">

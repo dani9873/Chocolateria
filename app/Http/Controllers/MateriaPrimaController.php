@@ -93,6 +93,39 @@ class MateriaPrimaController extends Controller
         return redirect()->route('materiasPrimas.index')->with('success', 'Inventario actualizado exitosamente.');
     }
 
+    /**
+     * Historial de precios pagados por una materia prima, con resumen por proveedor.
+     */
+    public function historialPrecios(MateriaPrima $materiaPrima)
+    {
+        $compras = Compra::with('proveedor:id,nombre')
+            ->where('materia_prima_id', $materiaPrima->id)
+            ->where('tipoTransaccion', 'compra')->where('cantidad', '>', 0)
+            ->orderBy('fecha')->orderBy('id')->get();
+
+        $historial = $compras->map(fn ($c) => [
+            'fecha' => $c->fecha->toDateString(),
+            'proveedor' => $c->proveedor?->nombre ?? 'Sin proveedor',
+            'cantidad' => $c->cantidad,
+            'precio' => round($c->monto / $c->cantidad, 2),
+        ]);
+
+        $porProveedor = $historial->groupBy('proveedor')->map(fn ($g, $nombre) => [
+            'proveedor' => $nombre,
+            'compras' => $g->count(),
+            'ultimo' => $g->last()['precio'],
+            'promedio' => round($g->avg('precio'), 2),
+            'minimo' => $g->min('precio'),
+            'maximo' => $g->max('precio'),
+        ])->sortBy('ultimo')->values();
+
+        return response()->json([
+            'materia' => $materiaPrima->only('id', 'nombre', 'unidadMedida', 'costoUnitario'),
+            'historial' => $historial,
+            'proveedores' => $porProveedor,
+        ]);
+    }
+
     public function addProductRelation(Request $request)
     {
         $validated = $request->validate([

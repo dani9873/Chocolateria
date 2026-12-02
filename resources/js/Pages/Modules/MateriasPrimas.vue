@@ -7,8 +7,14 @@ import JetSecondaryButton from '@/Components/SecondaryButton.vue';
 import JetInputLabel from '@/Components/InputLabel.vue';
 import JetInputError from '@/Components/InputError.vue';
 import Paginacion from '@/Components/Paginacion.vue';
+import ExportarMenu from '@/Components/ExportarMenu.vue';
 import { useTabla } from '@/utils/useTabla';
-import { aNumero, formatoMoneda, formatoNumero, descargarLibro } from '@/utils/formato';
+import axios from 'axios';
+import { Line } from 'vue-chartjs';
+import { Chart as ChartJS, Tooltip, Legend, LineElement, LinearScale, PointElement, CategoryScale } from 'chart.js';
+import { aNumero, formatoMoneda, formatoNumero, formatoFecha } from '@/utils/formato';
+
+ChartJS.register(Tooltip, Legend, LineElement, LinearScale, PointElement, CategoryScale);
 
 const props = defineProps({
   materiasPrimas: { type: Array, default: () => [] },
@@ -24,6 +30,43 @@ const search = ref('');
 const stockFilter = ref('all');
 
 const editingMateriaPrima = computed(() => props.materiasPrimas.find((mp) => mp.id === editingId.value) ?? null);
+
+// ---- Historial de precios por proveedor ----
+const precios = ref(null);
+const cargandoPrecios = ref(false);
+const verPrecios = async (mp) => {
+    precios.value = { materia: mp, historial: [], proveedores: [] };
+    cargandoPrecios.value = true;
+    try {
+        precios.value = (await axios.get(route('materiasPrimas.precios', mp.id))).data;
+    } catch (e) {
+        alert('No se pudo cargar el historial de precios.');
+        precios.value = null;
+    } finally {
+        cargandoPrecios.value = false;
+    }
+};
+const variacion = computed(() => {
+    const h = precios.value?.historial ?? [];
+    if (h.length < 2 || !h[0].precio) return null;
+    return ((h[h.length - 1].precio - h[0].precio) / h[0].precio) * 100;
+});
+const COLORES = ['#257de0', '#c8923a', '#2f9e6b', '#8e5bd4', '#d9534f'];
+const graficoPrecios = computed(() => {
+    const h = precios.value?.historial ?? [];
+    const nombres = [...new Set(h.map((x) => x.proveedor))];
+    const fechas = [...new Set(h.map((x) => x.fecha))];
+    return {
+        labels: fechas.map(formatoFecha),
+        datasets: nombres.map((n, i) => ({
+            label: n, borderColor: COLORES[i % COLORES.length], backgroundColor: COLORES[i % COLORES.length], tension: 0.2, spanGaps: true, pointRadius: 3,
+            data: fechas.map((f) => h.find((x) => x.fecha === f && x.proveedor === n)?.precio ?? null),
+        })),
+    };
+});
+const opcionesPrecios = { responsive: true, maintainAspectRatio: false,
+    plugins: { legend: { position: 'bottom' }, tooltip: { callbacks: { label: (c) => `${c.dataset.label}: ${formatoMoneda(c.parsed.y)}` } } },
+    scales: { y: { ticks: { callback: (v) => formatoMoneda(v) } } } };
 
 const columnas = [
   { clave: 'nombre', etiqueta: 'Nombre' },
@@ -112,8 +155,7 @@ const deleteMateriaPrima = (materiaPrima) => {
   }
 };
 
-const exportMateriasPrimas = () => {
-  descargarLibro([{
+const hojasMateriasPrimas = () => ([{
     nombre: 'Materias Primas',
     titulo: 'Chocolatería · Inventario de materias primas',
     columnas: [
@@ -134,8 +176,7 @@ const exportMateriasPrimas = () => {
       valor: Number(valorInventario(mp).toFixed(2)),
       usada: (mp.productos ?? []).map((p) => p.nombre).join(', '),
     })),
-  }], 'materias_primas.xlsx');
-};
+  }]);
 
 const inventarioSeleccionado = computed(() =>
   props.materiasPrimas.find((mp) => mp.id === inventoryForm.materia_prima_id)
@@ -206,9 +247,7 @@ const deleteProductRelation = (materiaPrimaId, producto) => {
             <button type="button" @click="openModal()" class="inline-flex items-center px-4 py-2 bg-gray-800 border border-transparent rounded-md font-semibold text-xs text-white uppercase tracking-widest hover:bg-gray-700 active:bg-gray-900 focus:outline-none focus:border-gray-900 focus:ring focus:ring-gray-300 disabled:opacity-25 transition">
               Agregar Materia Prima
             </button>
-            <button type="button" @click="exportMateriasPrimas" :disabled="!filteredMateriasPrimas.length" class="inline-flex items-center px-4 py-2 bg-white border border-gray-300 rounded-md font-semibold text-xs text-gray-700 uppercase tracking-widest shadow-sm hover:text-gray-500 focus:outline-none focus:border-blue-300 focus:ring focus:ring-blue-200 active:text-gray-800 active:bg-gray-50 disabled:opacity-25 transition">
-              Exportar Materias Primas
-            </button>
+            <ExportarMenu :hojas="hojasMateriasPrimas" archivo="materias_primas" :disabled="!filteredMateriasPrimas.length" />
           </div>
 
           <div class="mb-4 grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -253,6 +292,11 @@ const deleteProductRelation = (materiaPrimaId, producto) => {
                         <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
                           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
+                        </svg>
+                      </button>
+                      <button type="button" title="Historial de precios y proveedores" @click="verPrecios(materiaPrima)" class="w-4 mr-2 transform hover:text-purple-500 hover:scale-110">
+                        <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 12l3-3 3 3 4-4M8 21l4-4 4 4M3 4h18M4 4h16v12a1 1 0 01-1 1H5a1 1 0 01-1-1V4z" />
                         </svg>
                       </button>
                       <button type="button" title="Editar" @click="openModal(materiaPrima)" class="w-4 mr-2 transform hover:text-purple-500 hover:scale-110">
@@ -456,6 +500,55 @@ const deleteProductRelation = (materiaPrimaId, producto) => {
         <button v-if="productos.length" type="button" class="ml-3 inline-flex items-center px-4 py-2 bg-gray-800 border border-transparent rounded-md font-semibold text-xs text-white uppercase tracking-widest hover:bg-gray-700 active:bg-gray-900 focus:outline-none focus:border-gray-900 focus:ring focus:ring-gray-300 disabled:opacity-25 transition" :disabled="productRelationForm.processing" @click="submitProductRelationForm">
           Guardar
         </button>
+      </template>
+    </JetDialogModal>
+    <!-- Historial de precios -->
+    <JetDialogModal :show="!!precios" @close="precios = null" max-width="3xl">
+      <template #title>Historial de precios · {{ precios?.materia?.nombre }}</template>
+      <template #content>
+        <p v-if="cargandoPrecios" class="text-sm text-gray-500">Cargando...</p>
+        <div v-else-if="precios" class="space-y-4 text-sm">
+          <p v-if="!precios.historial.length" class="text-gray-500">Aún no hay compras de esta materia prima.</p>
+          <template v-else>
+            <div class="flex flex-wrap gap-4 text-gray-700">
+              <span>Precio actual: <strong>{{ formatoMoneda(precios.materia.costoUnitario) }}</strong> / {{ precios.materia.unidadMedida }}</span>
+              <span v-if="variacion !== null" :class="variacion > 0 ? 'text-red-700' : 'text-green-700'">
+                Variación desde la primera compra: <strong>{{ variacion > 0 ? '+' : '' }}{{ variacion.toFixed(1) }}%</strong>
+              </span>
+            </div>
+            <div style="height: 220px;"><Line :data="graficoPrecios" :options="opcionesPrecios" /></div>
+            <table class="w-full">
+              <thead><tr class="text-xs uppercase text-gray-500 border-b">
+                <th class="text-left py-1">Proveedor</th><th class="text-right">Compras</th><th class="text-right">Último</th><th class="text-right">Promedio</th><th class="text-right">Mínimo</th><th class="text-right">Máximo</th></tr></thead>
+              <tbody>
+                <tr v-for="(p, i) in precios.proveedores" :key="p.proveedor" class="border-b border-gray-100">
+                  <td class="py-1">{{ p.proveedor }} <span v-if="i === 0 && precios.proveedores.length > 1" class="ml-1 text-xs px-1.5 py-0.5 rounded bg-green-100 text-green-800">más barato</span></td>
+                  <td class="text-right">{{ p.compras }}</td>
+                  <td class="text-right tabular-nums">{{ formatoMoneda(p.ultimo) }}</td>
+                  <td class="text-right tabular-nums">{{ formatoMoneda(p.promedio) }}</td>
+                  <td class="text-right tabular-nums">{{ formatoMoneda(p.minimo) }}</td>
+                  <td class="text-right tabular-nums">{{ formatoMoneda(p.maximo) }}</td>
+                </tr>
+              </tbody>
+            </table>
+            <details>
+              <summary class="cursor-pointer text-gray-600">Ver las {{ precios.historial.length }} compras</summary>
+              <div class="max-h-48 overflow-y-auto mt-2">
+                <table class="w-full text-xs">
+                  <tbody>
+                    <tr v-for="(h, i) in [...precios.historial].reverse()" :key="i" class="border-b border-gray-100">
+                      <td class="py-1">{{ formatoFecha(h.fecha) }}</td><td>{{ h.proveedor }}</td>
+                      <td class="text-right">{{ formatoNumero(h.cantidad) }}</td><td class="text-right tabular-nums">{{ formatoMoneda(h.precio) }}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </details>
+          </template>
+        </div>
+      </template>
+      <template #footer>
+        <JetSecondaryButton @click="precios = null">Cerrar</JetSecondaryButton>
       </template>
     </JetDialogModal>
   </AppLayout>

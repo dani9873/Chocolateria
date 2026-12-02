@@ -12,6 +12,11 @@ class Producto extends Model
 
     protected $fillable = [
         'nombre',
+        'sku',
+        'codigo_barras',
+        'imagen',
+        'costo_adicional',
+        'vida_util_dias',
         'categoria',
         'precio',
         'stock_minimo',
@@ -20,9 +25,29 @@ class Producto extends Model
 
     protected $casts = [
         'precio' => 'float',
+        'costo_adicional' => 'float',
+        'vida_util_dias' => 'integer',
         'cantidadDisponible' => 'integer',
         'stock_minimo' => 'integer',
     ];
+
+    protected $appends = ['imagen_url'];
+
+    public function getImagenUrlAttribute(): ?string
+    {
+        return $this->imagen ? asset('storage/' . $this->imagen) : null;
+    }
+
+    public function producciones()
+    {
+        return $this->hasMany(Produccion::class, 'producto_id');
+    }
+
+    /** Costo de materia prima de una unidad según su receta (requiere materiasPrimas cargadas). */
+    public function costoReceta(): float
+    {
+        return round($this->materiasPrimas->sum(fn ($mp) => $mp->pivot->cantidad_por_unidad * $mp->costoUnitario), 2);
+    }
 
     public function materiasPrimas()
     {

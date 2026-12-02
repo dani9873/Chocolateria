@@ -7,10 +7,11 @@ import JetSecondaryButton from '@/Components/SecondaryButton.vue';
 import JetInputLabel from '@/Components/InputLabel.vue';
 import JetInputError from '@/Components/InputError.vue';
 import Paginacion from '@/Components/Paginacion.vue';
+import ExportarMenu from '@/Components/ExportarMenu.vue';
 import { Bar } from 'vue-chartjs';
 import { Chart as ChartJS, Title, Tooltip, Legend, BarElement, LinearScale, CategoryScale } from 'chart.js';
 import { useTabla } from '@/utils/useTabla';
-import { aNumero, formatoMoneda, formatoNumero, formatoFecha, formatoFechaHora, fechaEnRango, hoyISO, descargarLibro } from '@/utils/formato';
+import { aNumero, formatoMoneda, formatoNumero, formatoFecha, formatoFechaHora, fechaEnRango, hoyISO } from '@/utils/formato';
 
 ChartJS.register(Title, Tooltip, Legend, BarElement, LinearScale, CategoryScale);
 
@@ -19,6 +20,7 @@ const props = defineProps({
   materiasPrimas: { type: Array, default: () => [] },
   usuarios: { type: Array, default: () => [] },
   categorias: { type: Array, default: () => [] },
+  proveedores: { type: Array, default: () => [] },
 });
 
 const page = usePage();
@@ -41,6 +43,7 @@ const columnas = [
   { clave: 'cantidad', etiqueta: 'Cantidad' },
   { clave: 'monto', etiqueta: 'Monto' },
   { clave: 'categoria', etiqueta: 'Categoría' },
+  { clave: 'proveedor', etiqueta: 'Proveedor' },
   { clave: 'usuario', etiqueta: 'Usuario' },
 ];
 
@@ -54,6 +57,8 @@ const form = useForm({
   usuario_id: '',
   materia_prima_id: '',
   cantidad: '',
+  proveedor_id: '',
+  fecha_vencimiento: '',
 });
 
 const filteredCompras = computed(() => {
@@ -103,6 +108,8 @@ const openModal = (compra = null, viewMode = false) => {
     form.usuario_id = compra.usuario_id;
     form.materia_prima_id = compra.materia_prima_id;
     form.cantidad = compra.cantidad;
+    form.proveedor_id = compra.proveedor_id ?? '';
+    form.fecha_vencimiento = compra.fecha_vencimiento ? String(compra.fecha_vencimiento).slice(0, 10) : '';
   } else {
     editingCompra.value = null;
     form.reset();
@@ -121,6 +128,7 @@ const closeModal = () => {
 
 const submitForm = () => {
   const opciones = { preserveScroll: true, onSuccess: () => closeModal() };
+  form.transform((d) => ({ ...d, proveedor_id: d.proveedor_id || null, fecha_vencimiento: d.fecha_vencimiento || null }));
   if (form.id) {
     form.put(route('compras.update', form.id), opciones);
   } else {
@@ -135,8 +143,7 @@ const deleteCompra = (compra) => {
   }
 };
 
-const exportCompras = () => {
-  descargarLibro([{
+const hojasCompras = () => ([{
     nombre: 'Compras',
     titulo: 'Chocolatería · Compras e inventario de materia prima',
     columnas: [
@@ -147,6 +154,7 @@ const exportCompras = () => {
       { clave: 'unidad', titulo: 'Unidad', ancho: 10, alinear: 'center' },
       { clave: 'monto', titulo: 'Monto', formato: 'moneda', ancho: 16, total: true },
       { clave: 'categoria', titulo: 'Categoría', ancho: 18 },
+      { clave: 'proveedor', titulo: 'Proveedor', ancho: 26 },
       { clave: 'descripcion', titulo: 'Descripción', ancho: 44 },
       { clave: 'usuario', titulo: 'Usuario', ancho: 20 },
     ],
@@ -158,11 +166,11 @@ const exportCompras = () => {
       unidad: c.materia_prima?.unidadMedida ?? '',
       monto: aNumero(c.monto),
       categoria: c.categoria,
+      proveedor: c.proveedor?.nombre ?? '',
       descripcion: c.descripcion,
       usuario: c.usuario?.name ?? '',
     })),
-  }], 'compras.xlsx');
-};
+  }]);
 
 // Gráfico: solo compras reales (los ajustes no son gasto), agrupadas por año-mes en orden cronológico.
 const comprasPorMes = computed(() => {
@@ -218,9 +226,7 @@ const chartOptions = {
             <button type="button" @click="openModal()" class="inline-flex items-center px-4 py-2 bg-gray-800 border border-transparent rounded-md font-semibold text-xs text-white uppercase tracking-widest hover:bg-gray-700 active:bg-gray-900 focus:outline-none focus:border-gray-900 focus:ring focus:ring-gray-300 disabled:opacity-25 transition">
               Agregar Compra
             </button>
-            <button type="button" @click="exportCompras" :disabled="!filteredCompras.length" class="inline-flex items-center px-4 py-2 bg-white border border-gray-300 rounded-md font-semibold text-xs text-gray-700 uppercase tracking-widest shadow-sm hover:text-gray-500 focus:outline-none focus:border-blue-300 focus:ring focus:ring-blue-200 active:text-gray-800 active:bg-gray-50 disabled:opacity-25 transition">
-              Exportar Compras
-            </button>
+            <ExportarMenu :hojas="hojasCompras" archivo="compras" :disabled="!filteredCompras.length" />
           </div>
 
           <div class="mb-4 grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -283,6 +289,7 @@ const chartOptions = {
                   </td>
                   <td class="py-3 px-6 text-left whitespace-nowrap">{{ formatoMoneda(compra.monto) }}</td>
                   <td class="py-3 px-6 text-left whitespace-nowrap">{{ compra.categoria }}</td>
+                  <td class="py-3 px-6 text-left whitespace-nowrap">{{ compra.proveedor?.nombre ?? '—' }}</td>
                   <td class="py-3 px-6 text-left whitespace-nowrap">{{ compra.usuario?.name ?? '—' }}</td>
                   <td class="py-3 px-6 text-center">
                     <div class="flex item-center justify-center">
@@ -414,6 +421,22 @@ const chartOptions = {
                 </option>
               </select>
               <JetInputError :message="form.errors.usuario_id" class="mt-2" />
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-4">
+            <div>
+              <JetInputLabel for="proveedor_id" value="Proveedor" />
+              <select id="proveedor_id" v-model="form.proveedor_id" class="mt-1 block w-full border-gray-300 focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50 rounded-md shadow-sm" :disabled="isViewMode">
+                <option value="">Sin proveedor</option>
+                <option v-for="p in proveedores" :key="p.id" :value="p.id">{{ p.nombre }}</option>
+              </select>
+              <JetInputError :message="form.errors.proveedor_id" class="mt-2" />
+            </div>
+            <div>
+              <JetInputLabel for="fecha_vencimiento" value="Vence (lote comprado)" />
+              <input id="fecha_vencimiento" v-model="form.fecha_vencimiento" type="date" :min="form.fecha" class="mt-1 block w-full border-gray-300 focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50 rounded-md shadow-sm" :disabled="isViewMode" />
+              <JetInputError :message="form.errors.fecha_vencimiento" class="mt-2" />
             </div>
           </div>
 

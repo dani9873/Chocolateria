@@ -8,7 +8,8 @@ import JetInputLabel from '@/Components/InputLabel.vue';
 import JetInputError from '@/Components/InputError.vue';
 import Paginacion from '@/Components/Paginacion.vue';
 import { useTabla } from '@/utils/useTabla';
-import { aNumero, formatoMoneda, formatoNumero, descargarLibro } from '@/utils/formato';
+import ExportarMenu from '@/Components/ExportarMenu.vue';
+import { aNumero, formatoMoneda, formatoNumero } from '@/utils/formato';
 
 const props = defineProps({
     productos: { type: Array, default: () => [] },
@@ -30,7 +31,9 @@ const columnas = [
     { clave: 'nombre', etiqueta: 'Nombre' },
     { clave: 'categoria', etiqueta: 'Categoría' },
     { clave: 'precio', etiqueta: 'Precio' },
-    { clave: 'costo', etiqueta: 'Costo MP' },
+    { clave: 'sku', etiqueta: 'SKU' },
+    { clave: 'costo', etiqueta: 'Costo real' },
+    { clave: 'margen', etiqueta: 'Margen' },
     { clave: 'cantidadDisponible', etiqueta: 'Disponible' },
     { clave: 'stock_minimo', etiqueta: 'Stock mínimo' },
 ];
@@ -38,11 +41,24 @@ const columnas = [
 const form = useForm({
     id: null,
     nombre: '',
+    sku: '',
+    codigo_barras: '',
     categoria: '',
     precio: '',
+    costo_adicional: 0,
+    vida_util_dias: '',
     stock_minimo: 0,
     cantidadDisponible: 0,
+    imagen: null,
+    quitar_imagen: false,
 });
+const vistaPrevia = ref(null);
+const elegirImagen = (e) => {
+    const archivo = e.target.files?.[0] ?? null;
+    form.imagen = archivo;
+    form.quitar_imagen = false;
+    vistaPrevia.value = archivo ? URL.createObjectURL(archivo) : null;
+};
 
 const rawMaterialForm = useForm({
     producto_id: '',
@@ -59,16 +75,21 @@ const costoReceta = (p) =>
         0
     );
 
+/** Costo real por unidad: materia prima de la receta + mano de obra y gastos por unidad. */
+const costoReal = (p) => costoReceta(p) + aNumero(p.costo_adicional);
+const margenPct = (p) => (aNumero(p.precio) > 0 && p.materias_primas?.length ? ((aNumero(p.precio) - costoReal(p)) / aNumero(p.precio)) * 100 : null);
+const claseMargen = (m) => (m === null ? 'text-gray-400' : m < 40 ? 'text-red-600 font-semibold' : m < 60 ? 'text-amber-600' : 'text-green-700');
+
 const filteredProductos = computed(() => {
     const texto = search.value.trim().toLowerCase();
     return props.productos.filter((p) =>
-        (!texto || p.nombre.toLowerCase().includes(texto) || p.categoria.toLowerCase().includes(texto)) &&
+        (!texto || [p.nombre, p.categoria, p.sku, p.codigo_barras].some((v) => v?.toLowerCase().includes(texto))) &&
         (!selectedCategoria.value || p.categoria === selectedCategoria.value) &&
         (stockFilter.value === 'all' || stockBajo(p))
     );
 });
 
-const tabla = useTabla(filteredProductos, { columnas: { costo: costoReceta } });
+const tabla = useTabla(filteredProductos, { columnas: { costo: costoReal, margen: margenPct } });
 watch([search, selectedCategoria, stockFilter], tabla.reiniciarPagina);
 
 const categorias = computed(() => [...new Set(props.productos.map((p) => p.categoria))].sort());
@@ -80,6 +101,13 @@ const openModal = (producto = null, viewMode = false) => {
         editingId.value = producto.id;
         form.id = producto.id;
         form.nombre = producto.nombre;
+        form.sku = producto.sku ?? '';
+        form.codigo_barras = producto.codigo_barras ?? '';
+        form.costo_adicional = aNumero(producto.costo_adicional);
+        form.vida_util_dias = producto.vida_util_dias ?? '';
+        form.imagen = null;
+        form.quitar_imagen = false;
+        vistaPrevia.value = producto.imagen_url ?? null;
         form.categoria = producto.categoria;
         form.precio = producto.precio;
         form.stock_minimo = producto.stock_minimo;
@@ -87,6 +115,7 @@ const openModal = (producto = null, viewMode = false) => {
     } else {
         editingId.value = null;
         form.reset();
+        vistaPrevia.value = null;
     }
     showModal.value = true;
 };
@@ -99,12 +128,14 @@ const closeModal = () => {
 };
 
 const submitForm = () => {
-    const opciones = { preserveScroll: true, onSuccess: () => closeModal() };
-    if (form.id) {
-        form.put(route('productos.update', form.id), opciones);
-    } else {
-        form.post(route('productos.store'), opciones);
-    }
+    const opciones = { preserveScroll: true, forceFormData: true, onSuccess: () => closeModal() };
+    // Con archivos, Laravel solo lee multipart por POST: la edición se envía con _method=put.
+    form.transform((d) => ({
+        ...d,
+        sku: d.sku || null, codigo_barras: d.codigo_barras || null, vida_util_dias: d.vida_util_dias || null,
+        ...(d.id ? { _method: 'put' } : {}),
+    }));
+    form.post(form.id ? route('productos.update', form.id) : route('productos.store'), opciones);
 };
 
 const deleteProducto = (producto) => {
@@ -113,32 +144,40 @@ const deleteProducto = (producto) => {
     }
 };
 
-const exportProductos = () => {
-    descargarLibro([{
+const hojasProductos = () => ([{
         nombre: 'Productos',
         titulo: 'Chocolatería · Catálogo de productos',
         columnas: [
             { clave: 'nombre', titulo: 'Nombre', ancho: 34 },
+            { clave: 'sku', titulo: 'SKU', ancho: 12, alinear: 'center' },
+            { clave: 'barras', titulo: 'Código de barras', ancho: 18, alinear: 'center' },
             { clave: 'categoria', titulo: 'Categoría', ancho: 16 },
             { clave: 'precio', titulo: 'Precio', formato: 'moneda', ancho: 14 },
-            { clave: 'costo', titulo: 'Costo materia prima', formato: 'moneda', ancho: 22 },
+            { clave: 'costoMp', titulo: 'Costo materia prima', formato: 'moneda', ancho: 20 },
+            { clave: 'costo', titulo: 'Costo real', formato: 'moneda', ancho: 15 },
+            { clave: 'margenQ', titulo: 'Margen (Q)', formato: 'moneda', ancho: 15 },
+            { clave: 'margen', titulo: 'Margen %', formato: 'porcentaje', ancho: 12 },
             { clave: 'disponible', titulo: 'Disponible', formato: 'entero', ancho: 13, total: true },
             { clave: 'minimo', titulo: 'Stock mínimo', formato: 'entero', ancho: 14 },
             { clave: 'receta', titulo: 'Receta', ancho: 60 },
         ],
         filas: tabla.ordenadas.value.map((p) => ({
             nombre: p.nombre,
+            sku: p.sku ?? '',
+            barras: p.codigo_barras ?? '',
             categoria: p.categoria,
             precio: aNumero(p.precio),
-            costo: Number(costoReceta(p).toFixed(2)),
+            costoMp: Number(costoReceta(p).toFixed(2)),
+            costo: Number(costoReal(p).toFixed(2)),
+            margenQ: Number((aNumero(p.precio) - costoReal(p)).toFixed(2)),
+            margen: margenPct(p) === null ? '' : Number(margenPct(p).toFixed(1)),
             disponible: aNumero(p.cantidadDisponible),
             minimo: aNumero(p.stock_minimo),
             receta: (p.materias_primas ?? [])
                 .map((mp) => `${mp.nombre}: ${formatoNumero(mp.pivot.cantidad_por_unidad, 3)} ${mp.unidadMedida}`)
                 .join(', '),
         })),
-    }], 'productos.xlsx');
-};
+    }]);
 
 const openRawMaterialModal = (producto = null) => {
     rawMaterialForm.reset();
@@ -190,14 +229,11 @@ const deleteRawMaterial = (productoId, materiaPrima) => {
                             class="inline-flex items-center px-4 py-2 bg-gray-800 border border-transparent rounded-md font-semibold text-xs text-white uppercase tracking-widest hover:bg-gray-700 active:bg-gray-900 focus:outline-none focus:border-gray-900 focus:ring focus:ring-gray-300 disabled:opacity-25 transition">
                             Agregar Producto
                         </button>
-                        <button type="button" @click="exportProductos" :disabled="!filteredProductos.length"
-                            class="inline-flex items-center px-4 py-2 bg-white border border-gray-300 rounded-md font-semibold text-xs text-gray-700 uppercase tracking-widest shadow-sm hover:text-gray-500 focus:outline-none focus:border-blue-300 focus:ring focus:ring-blue-200 active:text-gray-800 active:bg-gray-50 disabled:opacity-25 transition">
-                            Exportar Productos
-                        </button>
+                        <ExportarMenu :hojas="hojasProductos" archivo="productos" :disabled="!filteredProductos.length" />
                     </div>
 
                     <div class="mb-4 grid grid-cols-1 md:grid-cols-3 gap-4">
-                        <input v-model="search" type="text" placeholder="Buscar producto o categoría..."
+                        <input v-model="search" type="text" placeholder="Buscar por nombre, categoría, SKU o código de barras..."
                             class="w-full border-gray-300 focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50 rounded-md shadow-sm" />
                         <select v-model="selectedCategoria"
                             class="w-full border-gray-300 focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50 rounded-md shadow-sm">
@@ -235,12 +271,23 @@ const deleteRawMaterial = (productoId, materiaPrima) => {
                                 </tr>
                                 <tr v-for="producto in tabla.paginadas.value" :key="producto.id"
                                     class="border-b border-gray-200 hover:bg-gray-100">
-                                    <td class="py-3 px-6 text-left whitespace-nowrap">{{ producto.nombre }}</td>
+                                    <td class="py-3 px-6 text-left whitespace-nowrap">
+                                        <div class="flex items-center gap-3">
+                                            <img v-if="producto.imagen_url" :src="producto.imagen_url" :alt="producto.nombre" class="h-9 w-9 rounded object-cover border border-gray-200" />
+                                            <div v-else class="h-9 w-9 rounded bg-gray-100 flex items-center justify-center text-gray-400 text-xs">🍫</div>
+                                            {{ producto.nombre }}
+                                        </div>
+                                    </td>
                                     <td class="py-3 px-6 text-left whitespace-nowrap">{{ producto.categoria }}</td>
                                     <td class="py-3 px-6 text-left whitespace-nowrap">{{ formatoMoneda(producto.precio) }}</td>
+                                    <td class="py-3 px-6 text-left whitespace-nowrap font-mono text-xs">{{ producto.sku || '—' }}</td>
                                     <td class="py-3 px-6 text-left whitespace-nowrap">
-                                        <span v-if="producto.materias_primas?.length">{{ formatoMoneda(costoReceta(producto)) }}</span>
+                                        <span v-if="producto.materias_primas?.length" :title="`Materia prima ${formatoMoneda(costoReceta(producto))} + mano de obra ${formatoMoneda(producto.costo_adicional)}`">{{ formatoMoneda(costoReal(producto)) }}</span>
                                         <span v-else class="text-amber-600" title="Sin receta: el dashboard no puede calcular su costo">Sin receta</span>
+                                    </td>
+                                    <td class="py-3 px-6 text-left whitespace-nowrap" :class="claseMargen(margenPct(producto))">
+                                        <template v-if="margenPct(producto) !== null">{{ formatoMoneda(aNumero(producto.precio) - costoReal(producto)) }} ({{ margenPct(producto).toFixed(0) }}%)</template>
+                                        <template v-else>—</template>
                                     </td>
                                     <td class="py-3 px-6 text-left whitespace-nowrap"
                                         :class="{ 'text-red-600 font-semibold': stockBajo(producto) }">
@@ -314,6 +361,21 @@ const deleteRawMaterial = (productoId, materiaPrima) => {
                         <JetInputError :message="form.errors.categoria" class="mt-2" />
                     </div>
 
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-4">
+                        <div>
+                            <JetInputLabel for="sku" value="SKU (código interno)" />
+                            <input id="sku" v-model="form.sku" type="text" maxlength="40" :disabled="isViewMode"
+                                class="mt-1 block w-full border-gray-300 focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50 rounded-md shadow-sm" />
+                            <JetInputError :message="form.errors.sku" class="mt-2" />
+                        </div>
+                        <div>
+                            <JetInputLabel for="barras" value="Código de barras" />
+                            <input id="barras" v-model="form.codigo_barras" type="text" maxlength="40" :disabled="isViewMode"
+                                class="mt-1 block w-full border-gray-300 focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50 rounded-md shadow-sm" />
+                            <JetInputError :message="form.errors.codigo_barras" class="mt-2" />
+                        </div>
+                    </div>
+
                     <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-4">
                         <div>
                             <JetInputLabel for="precio" value="Precio (Q) *" />
@@ -338,6 +400,39 @@ const deleteRawMaterial = (productoId, materiaPrima) => {
                         </div>
                     </div>
 
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-4">
+                        <div>
+                            <JetInputLabel for="adicional" value="Mano de obra y gastos por unidad (Q)" />
+                            <input id="adicional" v-model="form.costo_adicional" type="number" step="0.01" min="0" :disabled="isViewMode"
+                                class="mt-1 block w-full border-gray-300 focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50 rounded-md shadow-sm" />
+                            <p class="mt-1 text-xs text-gray-500">Se suma al costo de la receta para calcular el costo real y el margen.</p>
+                            <JetInputError :message="form.errors.costo_adicional" class="mt-2" />
+                        </div>
+                        <div>
+                            <JetInputLabel for="vida" value="Vida útil (días)" />
+                            <input id="vida" v-model="form.vida_util_dias" type="number" step="1" min="1" :disabled="isViewMode"
+                                class="mt-1 block w-full border-gray-300 focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50 rounded-md shadow-sm" />
+                            <p class="mt-1 text-xs text-gray-500">Sirve para calcular el vencimiento de cada lote producido.</p>
+                            <JetInputError :message="form.errors.vida_util_dias" class="mt-2" />
+                        </div>
+                    </div>
+
+                    <div class="mb-4">
+                        <JetInputLabel for="imagen" value="Imagen del producto" />
+                        <div class="mt-1 flex items-center gap-4">
+                            <img v-if="vistaPrevia && !form.quitar_imagen" :src="vistaPrevia" alt="Vista previa" class="h-20 w-20 rounded-md object-cover border border-gray-200" />
+                            <div v-else class="h-20 w-20 rounded-md bg-gray-100 flex items-center justify-center text-2xl">🍫</div>
+                            <div v-if="!isViewMode" class="text-sm">
+                                <input id="imagen" type="file" accept="image/png,image/jpeg,image/webp" @change="elegirImagen" />
+                                <label v-if="editingProducto?.imagen_url && !form.imagen" class="mt-2 flex items-center gap-2 text-gray-600">
+                                    <input v-model="form.quitar_imagen" type="checkbox" class="rounded border-gray-300" /> Quitar la imagen actual
+                                </label>
+                                <p class="mt-1 text-xs text-gray-500">JPG, PNG o WEBP, máximo 2 MB.</p>
+                            </div>
+                        </div>
+                        <JetInputError :message="form.errors.imagen" class="mt-2" />
+                    </div>
+
                     <div v-if="editingProducto" class="mb-4">
                         <div class="flex justify-between items-center mb-2">
                             <h3 class="font-bold">Receta (materia prima por unidad)</h3>
@@ -360,8 +455,16 @@ const deleteRawMaterial = (productoId, materiaPrima) => {
                                 </button>
                             </li>
                             <li class="flex justify-between pt-2 font-semibold">
-                                <span>Costo por unidad</span>
+                                <span>Costo de materia prima por unidad</span>
                                 <span>{{ formatoMoneda(costoReceta(editingProducto)) }}</span>
+                            </li>
+                            <li class="flex justify-between text-gray-600">
+                                <span>+ Mano de obra y gastos</span>
+                                <span>{{ formatoMoneda(editingProducto.costo_adicional) }}</span>
+                            </li>
+                            <li class="flex justify-between font-semibold" :class="claseMargen(margenPct(editingProducto))">
+                                <span>Costo real · margen sobre el precio</span>
+                                <span>{{ formatoMoneda(costoReal(editingProducto)) }} · {{ margenPct(editingProducto) === null ? '—' : margenPct(editingProducto).toFixed(1) + '%' }}</span>
                             </li>
                         </ul>
                     </div>

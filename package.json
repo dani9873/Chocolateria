@@ -22,6 +22,8 @@
         "@heroicons/vue": "^2.1.5",
         "chart.js": "^4.4.4",
         "exceljs": "^4.4.0",
+        "jspdf": "^4.2.1",
+        "jspdf-autotable": "^5.0.9",
         "moment-timezone": "^0.5.46",
         "vue-chartjs": "^5.3.1",
         "vue-datepicker-next": "^1.0.3",
