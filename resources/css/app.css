@@ -5,3 +5,8 @@
 [x-cloak] {
     display: none;
 }
+
+/* Los enlaces del índice del glosario se desplazan con suavidad. */
+html {
+    scroll-behavior: smooth;
+}

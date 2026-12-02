@@ -23,10 +23,17 @@ const FORMATOS = {
 
 const esCelda = (v) => v !== null && typeof v === 'object' && 'valor' in v;
 
+/** Las fuentes estándar del PDF solo traen caracteres latinos: los símbolos matemáticos se cambian por equivalentes. */
+const limpiar = (texto) => String(texto)
+    .replace(/Σ/g, 'Suma de').replace(/[−–]/g, '-').replace(/→/g, '->').replace(/≤/g, '<=').replace(/≥/g, '>=')
+    .replace(/[“”]/g, '"').replace(/[‘’]/g, "'")
+    .replace(/[\u2000-\u200b\u202f]/g, ' ')
+    .replace(/[^\u0020-\u007e\u00a0-\u00ff\u2022\u2026\u20ac\n]/g, '');
+
 const dar = (valor, formato) => {
     if (valor === null || valor === undefined || valor === '') return '';
     if (typeof valor === 'number' && FORMATOS[formato]) return FORMATOS[formato](valor);
-    return String(valor);
+    return limpiar(valor);
 };
 
 export const descargarPdf = async (hojas, archivo, { titulo, subtitulo } = {}) => {
@@ -46,11 +53,11 @@ export const descargarPdf = async (hojas, archivo, { titulo, subtitulo } = {}) =
         doc.setTextColor(255, 255, 255);
         doc.setFont('helvetica', 'bold');
         doc.setFontSize(16);
-        doc.text(hoja.titulo, 36, 34);
+        doc.text(limpiar(hoja.titulo), 36, 34);
         doc.setFont('helvetica', 'italic');
         doc.setFontSize(9);
         doc.setTextColor(...COLOR.suave);
-        doc.text(hoja.subtitulo ?? subtitulo ?? `Generado el ${generado}`, 36, 74);
+        doc.text(limpiar(hoja.subtitulo ?? subtitulo ?? `Generado el ${generado}`), 36, 74);
     };
 
     hojas.forEach((hoja, i) => {
@@ -64,7 +71,7 @@ export const descargarPdf = async (hojas, archivo, { titulo, subtitulo } = {}) =
             doc.setFont('helvetica', 'bold');
             doc.setFontSize(12);
             doc.setTextColor(...COLOR.oscuro);
-            doc.text(hoja.titulo.replace(/^Chocolatería · /, ''), 36, finalAnterior + 34);
+            doc.text(limpiar(hoja.titulo.replace(/^Chocolatería · /, '')), 36, finalAnterior + 34);
             inicioY = finalAnterior + 42;
         } else {
             doc.addPage();
@@ -102,7 +109,7 @@ export const descargarPdf = async (hojas, archivo, { titulo, subtitulo } = {}) =
 
         autoTable(doc, {
             startY: inicioY,
-            head: [cols.map((c) => c.titulo)],
+            head: [cols.map((c) => limpiar(c.titulo))],
             body: cuerpo,
             foot: pie,
             margin: { left: 36, right: 36, top: 70, bottom: 40 },

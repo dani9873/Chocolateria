@@ -89,6 +89,9 @@ const logout = () => {
                                 <NavGrupo etiqueta="Inventario" :items="menu.inventario" />
                                 <NavGrupo etiqueta="Compras" :items="menu.compras" />
                                 <NavGrupo etiqueta="Finanzas" :items="menu.finanzas" />
+                                <NavLink :href="route('glosario')" :active="route().current('glosario')">
+                                    Glosario
+                                </NavLink>
                             </div>
                         </div>
 
@@ -289,6 +292,9 @@ const logout = () => {
                                 {{ item.etiqueta }}
                             </ResponsiveNavLink>
                         </template>
+                        <ResponsiveNavLink :href="route('glosario')" :active="route().current('glosario')">
+                            Glosario
+                        </ResponsiveNavLink>
                     </div>
 
                     <!-- Responsive Settings Options -->

@@ -106,6 +106,8 @@ Route::middleware([
     Route::get('/metas', [MetaController::class, 'index'])->name('metas.index');
     Route::post('/metas', [MetaController::class, 'guardar'])->name('metas.guardar');
 
+    Route::get('/glosario', fn () => Inertia::render('Glosario'))->name('glosario');
+
     Route::get('/reportes', [ReporteController::class, 'index'])->name('reportes.index');
     Route::get('/api/reportes', [ReporteController::class, 'datos'])->name('api.reportes');
 
