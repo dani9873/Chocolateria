@@ -36,6 +36,8 @@ class HandleInertiaRequests extends Middleware
     public function share(Request $request): array
     {
         return array_merge(parent::share($request), [
+            // Datos del negocio para los PDF (cotizaciones y comprobantes).
+            'empresa' => fn () => config('empresa'),
             // Mensajes que los controladores envían con ->with('success'|'error', ...).
             'flash' => [
                 'success' => fn () => $request->session()->get('success'),

@@ -1,6 +1,6 @@
 <script setup>
 import { ref, computed, watch } from 'vue';
-import { useForm, router, Link } from '@inertiajs/vue3';
+import { useForm, router, Link, usePage } from '@inertiajs/vue3';
 import axios from 'axios';
 import AppLayout from '@/Layouts/AppLayout.vue';
 import JetDialogModal from '@/Components/DialogModal.vue';
@@ -12,6 +12,7 @@ import ExportarMenu from '@/Components/ExportarMenu.vue';
 import { Line } from 'vue-chartjs';
 import { Chart as ChartJS, Title, Tooltip, Legend, LineElement, LinearScale, PointElement, CategoryScale, Filler } from 'chart.js';
 import { useListadoServidor } from '@/utils/useListadoServidor';
+import { descargarDocumentoPdf } from '@/utils/documentoPdf';
 import { aNumero, formatoMoneda, formatoFecha, formatoFechaHora, fechaEnRango, hoyISO } from '@/utils/formato';
 
 ChartJS.register(Title, Tooltip, Legend, LineElement, LinearScale, PointElement, CategoryScale, Filler);
@@ -355,6 +356,21 @@ const convertir = (tipo) => {
         });
     }
 };
+
+// ---- PDF para el cliente (cotización, pedido o comprobante) ----
+const empresa = usePage().props.empresa ?? {};
+const generandoPdf = ref(false);
+const descargarPdf = async (venta) => {
+    generandoPdf.value = true;
+    try {
+        await descargarDocumentoPdf({ venta, empresa });
+    } catch (e) {
+        alert('No se pudo generar el PDF.');
+    } finally {
+        generandoPdf.value = false;
+    }
+};
+const textoPdf = (venta) => (venta.tipo === 'cotizacion' ? 'Descargar cotización PDF' : venta.tipo === 'encargo' ? 'Descargar pedido PDF' : 'Descargar comprobante PDF');
 
 const descuentosVenta = (v) => aNumero(v.descuento_monto) + aNumero(v.descuento_cupon);
 const lineaDetalle = (p) => redondear(aNumero(p.pivot.precio_unitario ?? p.precio) * aNumero(p.pivot.cantidad) * (1 - aNumero(p.pivot.descuento_porcentaje) / 100));
@@ -968,6 +984,11 @@ const chartOptions = {
 
             <template #footer>
                 <JetSecondaryButton @click="detalleId = null">Cerrar</JetSecondaryButton>
+                <button v-if="detalle" type="button" :disabled="generandoPdf" @click="descargarPdf(detalle)"
+                    class="ml-3 inline-flex items-center px-4 py-2 border rounded-md font-semibold text-xs uppercase tracking-widest transition disabled:opacity-40"
+                    :class="detalle.tipo === 'cotizacion' ? 'bg-amber-600 border-transparent text-white hover:bg-amber-500' : 'bg-white border-gray-300 text-gray-700 hover:bg-gray-50'">
+                    {{ generandoPdf ? 'Generando…' : textoPdf(detalle) }}
+                </button>
                 <button v-if="detalle" type="button" class="ml-3" :class="boton" @click="abrirEdicion(detalle)">Editar</button>
             </template>
         </JetDialogModal>

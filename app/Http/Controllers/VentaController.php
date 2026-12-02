@@ -20,7 +20,7 @@ use Inertia\Inertia;
 class VentaController extends Controller
 {
     private const RELACIONES = [
-        'cliente:id,nombre', 'productos:id,nombre,precio', 'estados:id,nombre',
+        'cliente:id,nombre,telefono,email,tipo_cliente', 'productos:id,nombre,sku,precio', 'estados:id,nombre',
         'usuario:id,name', 'pagos.usuario:id,name', 'cupon:id,codigo',
     ];
 

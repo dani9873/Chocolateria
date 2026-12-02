@@ -256,3 +256,18 @@ it('exige autenticación', function () {
 
     $this->post('/ventas', [])->assertRedirect('/login');
 });
+
+it('comparte con la pantalla los datos del negocio y del cliente que se imprimen en el PDF de la cotización', function () {
+    config(['empresa.nombre' => 'Doña Alicia', 'empresa.telefono' => '2234-5678']);
+    $cliente = nuevoCliente(['nombre' => 'Café La Antigua', 'email' => 'compras@cafe.example.com', 'tipo_cliente' => 'restaurante_hotel']);
+    ventaDirecta($cliente, [[nuevoProducto(['sku' => 'CHOC-001']), 2, 28]], ['tipo' => 'cotizacion', 'valida_hasta' => '2026-12-17']);
+
+    $this->get('/ventas')->assertInertia(fn ($p) => $p
+        ->where('empresa.nombre', 'Doña Alicia')
+        ->where('empresa.telefono', '2234-5678')
+        ->has('empresa.condiciones')
+        ->where('ventas.data.0.cliente.email', 'compras@cafe.example.com')
+        ->where('ventas.data.0.cliente.telefono', $cliente->telefono)
+        ->where('ventas.data.0.valida_hasta', '2026-12-17')
+        ->where('ventas.data.0.productos.0.pivot.precio_unitario', '28.00'));
+});
