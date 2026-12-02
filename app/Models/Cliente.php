@@ -14,6 +14,20 @@ class Cliente extends Model
         'nombre',
         'email',
         'telefono',
+        'tipo_cliente',
+        'fecha_nacimiento',
+        'preferencias',
+        'notas',
+        'descuento_habitual',
+        'dias_credito',
+    ];
+
+    public const TIPOS = ['consumidor_final', 'empresa', 'restaurante_hotel', 'revendedor'];
+
+    protected $casts = [
+        'fecha_nacimiento' => 'date:Y-m-d',
+        'descuento_habitual' => 'float',
+        'dias_credito' => 'integer',
     ];
 
     public function ventas()

@@ -15,26 +15,40 @@ class Venta extends Model
      */
     public const ESTADOS_ANULADOS = ['Cancelada', 'Reembolsada'];
 
+    public const TIPOS = ['venta', 'encargo', 'cotizacion'];
+    public const TIPOS_ENTREGA = ['tienda', 'domicilio', 'recoger'];
+
     protected $fillable = [
-        'fecha',
-        'total',
-        'cliente_id',
-        'usuario_id',
+        'tipo', 'fecha', 'total', 'subtotal', 'cliente_id', 'usuario_id',
+        'descuento_tipo', 'descuento_valor', 'descuento_monto', 'cupon_id', 'descuento_cupon',
+        'tipo_entrega', 'costo_envio', 'direccion_entrega', 'fecha_entrega',
+        'forma_pago', 'fecha_vencimiento', 'valida_hasta', 'notas',
     ];
 
     protected $casts = [
         'fecha' => 'date:Y-m-d',
+        'fecha_entrega' => 'date:Y-m-d',
+        'fecha_vencimiento' => 'date:Y-m-d',
+        'valida_hasta' => 'date:Y-m-d',
         'total' => 'float',
+        'subtotal' => 'float',
+        'descuento_valor' => 'float',
+        'descuento_monto' => 'float',
+        'descuento_cupon' => 'float',
+        'costo_envio' => 'float',
     ];
 
+    protected $appends = ['pagado', 'saldo'];
+
     /**
-     * Ventas que sí cuentan (excluye canceladas y reembolsadas).
+     * Ventas que sí cuentan: excluye cotizaciones, canceladas y reembolsadas.
      */
     public function scopeValidas($query)
     {
-        return $query->whereDoesntHave('estados', function ($q) {
-            $q->whereIn('nombre', self::ESTADOS_ANULADOS);
-        });
+        return $query->where('ventas.tipo', '!=', 'cotizacion')
+            ->whereDoesntHave('estados', function ($q) {
+                $q->whereIn('nombre', self::ESTADOS_ANULADOS);
+            });
     }
 
     public static function estadoEsAnulado($estadoId): bool
@@ -47,10 +61,32 @@ class Venta extends Model
         return $this->estados()->whereIn('nombre', self::ESTADOS_ANULADOS)->exists();
     }
 
+    public function esCotizacion(): bool
+    {
+        return $this->tipo === 'cotizacion';
+    }
+
+    /** ¿Esta venta tiene los productos descontados del inventario? */
+    public function descuentaStock(): bool
+    {
+        return ! $this->esCotizacion() && ! $this->estaAnulada();
+    }
+
+    public function getPagadoAttribute(): float
+    {
+        $suma = $this->relationLoaded('pagos') ? $this->pagos->sum('monto') : $this->pagos()->sum('monto');
+        return round((float) $suma, 2);
+    }
+
+    public function getSaldoAttribute(): float
+    {
+        return max(0, round($this->total - $this->pagado, 2));
+    }
+
     public function productos()
     {
         return $this->belongsToMany(Producto::class, 'venta_producto', 'idventa', 'idProducto')
-            ->withPivot('cantidad')
+            ->withPivot('cantidad', 'precio_unitario', 'descuento_porcentaje')
             ->withTimestamps();
     }
 
@@ -62,6 +98,16 @@ class Venta extends Model
     public function usuario()
     {
         return $this->belongsTo(User::class, 'usuario_id');
+    }
+
+    public function cupon()
+    {
+        return $this->belongsTo(Cupon::class, 'cupon_id');
+    }
+
+    public function pagos()
+    {
+        return $this->hasMany(Pago::class, 'venta_id')->orderBy('fecha')->orderBy('id');
     }
 
     public function estados()

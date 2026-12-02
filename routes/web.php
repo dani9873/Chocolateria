@@ -8,6 +8,7 @@ use App\Http\Controllers\ClienteController;
 use App\Http\Controllers\CompraController;
 use App\Http\Controllers\VentaController;
 use App\Http\Controllers\KPIController;
+use App\Http\Controllers\CuponController;
 
 Route::get('/', function () {
     return Inertia::render('Welcome', [
@@ -57,6 +58,14 @@ Route::middleware([
     Route::put('/ventas/{venta}', [VentaController::class, 'update'])->name('ventas.update');
     Route::put('/ventas/{id}/estado', [VentaController::class, 'updateEstado'])->name('ventas.updateEstado');
     Route::delete('/ventas/{venta}', [VentaController::class, 'destroy'])->name('ventas.destroy');
+    Route::post('/ventas/{venta}/convertir', [VentaController::class, 'convertir'])->name('ventas.convertir');
+    Route::post('/ventas/{venta}/pagos', [VentaController::class, 'storePago'])->name('ventas.pagos.store');
+    Route::delete('/ventas/{venta}/pagos/{pago}', [VentaController::class, 'destroyPago'])->name('ventas.pagos.destroy');
+
+    Route::get('/cupones', [CuponController::class, 'index'])->name('cupones.index');
+    Route::post('/cupones', [CuponController::class, 'store'])->name('cupones.store');
+    Route::put('/cupones/{cupon}', [CuponController::class, 'update'])->name('cupones.update');
+    Route::delete('/cupones/{cupon}', [CuponController::class, 'destroy'])->name('cupones.destroy');
 
     Route::get('{any}', function () {
         return redirect()->route('dashboard');

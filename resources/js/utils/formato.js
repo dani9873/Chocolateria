@@ -48,3 +48,28 @@ export const fechaEnRango = (valor, inicio, fin) => {
 };
 
 export { descargarLibro } from './excel';
+
+export const TIPOS_CLIENTE = {
+    consumidor_final: 'Consumidor final',
+    empresa: 'Empresa',
+    restaurante_hotel: 'Restaurante u hotel',
+    revendedor: 'Revendedor',
+};
+
+/** Días que faltan para el próximo cumpleaños (0 = hoy). null si no hay fecha. */
+export const diasParaCumple = (fechaNacimiento) => {
+    if (!fechaNacimiento) return null;
+    const [, m, d] = String(fechaNacimiento).slice(0, 10).split('-').map(Number);
+    const hoy = new Date();
+    const inicioHoy = new Date(hoy.getFullYear(), hoy.getMonth(), hoy.getDate());
+    let proximo = new Date(hoy.getFullYear(), m - 1, d);
+    if (proximo < inicioHoy) proximo = new Date(hoy.getFullYear() + 1, m - 1, d);
+    return Math.round((proximo - inicioHoy) / 86400000);
+};
+
+/** '1990-05-14' -> '14/05' (el año de nacimiento no se muestra). */
+export const formatoCumple = (fechaNacimiento) => {
+    if (!fechaNacimiento) return '—';
+    const [, m, d] = String(fechaNacimiento).slice(0, 10).split('-');
+    return `${d}/${m}`;
+};

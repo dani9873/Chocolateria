@@ -4,11 +4,14 @@ namespace Database\Seeders;
 
 use App\Models\Cliente;
 use App\Models\Compra;
+use App\Models\Cupon;
 use App\Models\EstadoVenta;
 use App\Models\MateriaPrima;
+use App\Models\Pago;
 use App\Models\Producto;
 use App\Models\User;
 use App\Models\Venta;
+use App\Support\CalculoVenta;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -20,6 +23,16 @@ use Illuminate\Support\Facades\Hash;
  */
 class DemoSeeder extends Seeder
 {
+    private array $cupones = [];
+    private array $direcciones = [
+        'Zona 10, 6a avenida 12-45, Ciudad de Guatemala',
+        'Zona 14, Boulevard Los Próceres 18-20',
+        '4a calle poniente No. 8, Antigua Guatemala',
+        'Zona 15, Vista Hermosa II, casa 14',
+        'Carretera a El Salvador km 14.5, Condado Concepción',
+        'Zona 1, 5a avenida 10-22, Quetzaltenango',
+    ];
+
     public function run(): void
     {
         if (Venta::exists()) {
@@ -37,33 +50,53 @@ class DemoSeeder extends Seeder
             $estados = EstadoVenta::pluck('id', 'nombre');
 
             // ---- Usuarios ----
-            $admin = User::first() ?? User::factory()->create(['name' => 'Daniel', 'email' => 'danielescobar.987@gmail.com']);
+            $admin = User::first() ?? User::factory()->create(['name' => 'Daniel', 'email' => 'daniel@example.com']);
             $vendedora = User::firstOrCreate(
                 ['email' => 'mariana.lopez@example.com'],
                 ['name' => 'Mariana López', 'password' => Hash::make('Demo.1234')]
             );
             $usuarios = [$admin->id, $vendedora->id];
 
-            // ---- Clientes ----
+            // ---- Clientes: [nombre, email, teléfono, tipo, cumpleaños MM-DD, preferencias, notas, % desc., días crédito] ----
+            $cumpleProximo = fn (int $dias) => $hoy->copy()->addDays($dias)->format('m-d');
             $clientes = collect([
-                ['Ana Lucía Morales', 'ana.morales@example.com', '5512-3401'],
-                ['Carlos Méndez', 'carlos.mendez@example.com', '5523-7782'],
-                ['Café La Antigua', 'compras@cafelaantigua.example.com', '7832-1100'],
-                ['Sofía Hernández', 'sofia.hernandez@example.com', '4455-9023'],
-                ['Hotel Casa Santo Domingo', 'proveeduria@casasd.example.com', '7820-1220'],
-                ['Luis Pérez', null, '3098-4417'],
-                ['María Fernanda Castillo', 'mafe.castillo@example.com', '5701-6638'],
-                ['Pastelería El Trigal', 'pedidos@eltrigal.example.com', '2334-8890'],
-                ['José Ramírez', 'jose.ramirez@example.com', '4120-5571'],
-                ['Valeria Estrada', 'valeria.estrada@example.com', '5588-2146'],
-                ['Eventos Bella Vista', 'info@bellavista.example.com', '2440-7712'],
-                ['Diego Alvarado', null, '3345-1029'],
-            ])->map(fn ($c, $i) => Cliente::create([
-                'nombre' => $c[0], 'email' => $c[1], 'telefono' => $c[2],
-                // Los clientes se fueron registrando poco a poco desde 2025.
-                'created_at' => $desde->copy()->addDays(3 + $i * 38),
-                'updated_at' => $desde->copy()->addDays(3 + $i * 38),
-            ]));
+                ['Ana Lucía Morales', 'ana.morales@example.com', '5512-3401', 'consumidor_final', $cumpleProximo(3), 'Sin lactosa', 'Compra para regalos de oficina. Prefiere pagar por transferencia.', 0, 0],
+                ['Carlos Méndez', 'carlos.mendez@example.com', '5523-7782', 'consumidor_final', '03-22', null, null, 0, 0],
+                ['Café La Antigua', 'compras@cafelaantigua.example.com', '7832-1100', 'restaurante_hotel', null, 'Chocolate con café y cobertura 1kg', 'Pedido semanal los lunes. Contacto: Sra. Rivas.', 8, 15],
+                ['Sofía Hernández', 'sofia.hernandez@example.com', '4455-9023', 'consumidor_final', $cumpleProximo(18), 'Alérgica a frutos secos', 'Evitar barras con almendras y bombones surtidos.', 0, 0],
+                ['Hotel Casa Santo Domingo', 'proveeduria@casasd.example.com', '7820-1220', 'restaurante_hotel', null, 'Cajas de regalo para huéspedes VIP', 'Facturar a 30 días. Enviar a la entrada de servicio.', 10, 30],
+                ['Luis Pérez', null, '3098-4417', 'consumidor_final', '11-09', null, null, 0, 0],
+                ['María Fernanda Castillo', 'mafe.castillo@example.com', '5701-6638', 'consumidor_final', '07-30', 'Prefiere chocolate amargo 70%', null, 0, 0],
+                ['Pastelería El Trigal', 'pedidos@eltrigal.example.com', '2334-8890', 'revendedor', null, 'Cobertura para repostería', 'Revende nuestras barras en su mostrador. Precio especial.', 15, 15],
+                ['José Ramírez', 'jose.ramirez@example.com', '4120-5571', 'consumidor_final', $cumpleProximo(27), 'Diabético: prefiere sin azúcar añadida', null, 0, 0],
+                ['Valeria Estrada', 'valeria.estrada@example.com', '5588-2146', 'consumidor_final', '01-15', null, 'Cliente frecuente de trufas.', 0, 0],
+                ['Eventos Bella Vista', 'info@bellavista.example.com', '2440-7712', 'empresa', null, 'Souvenirs para bodas y eventos corporativos', 'Pedidos por encargo con 3 semanas de anticipación. Anticipo del 50%.', 5, 30],
+                ['Diego Alvarado', null, '3345-1029', 'consumidor_final', '09-04', null, null, 0, 0],
+            ])->map(function ($c, $i) use ($desde) {
+                $creado = $desde->copy()->addDays(3 + $i * 38);
+                return Cliente::create([
+                    'nombre' => $c[0], 'email' => $c[1], 'telefono' => $c[2], 'tipo_cliente' => $c[3],
+                    'fecha_nacimiento' => $c[4] ? (1980 + ($i * 3) % 20) . '-' . $c[4] : null,
+                    'preferencias' => $c[5], 'notas' => $c[6], 'descuento_habitual' => $c[7], 'dias_credito' => $c[8],
+                    // Los clientes se fueron registrando poco a poco desde 2025.
+                    'created_at' => $creado, 'updated_at' => $creado,
+                ]);
+            });
+
+            // ---- Cupones ----
+            $anio = $hoy->year;
+            foreach ([
+                ['BIENVENIDA10', 'Descuento de bienvenida', 'porcentaje', 10, 100, null, null, null, true],
+                ['CUMPLE15', 'Regalo de cumpleaños', 'porcentaje', 15, 0, null, null, null, true],
+                ['NAVIDAD25', 'Navidad: Q25 de descuento', 'monto', 25, 150, null, "$anio-11-15", "$anio-12-31", true],
+                ['VERANO2025', 'Promoción de verano 2025', 'porcentaje', 10, 80, 60, ($anio - 1) . '-03-01', ($anio - 1) . '-04-30', false],
+                ['EVENTO5', 'Pedidos para eventos (máx. 5 usos)', 'porcentaje', 5, 500, 5, null, null, true],
+            ] as $c) {
+                $this->cupones[$c[0]] = Cupon::create([
+                    'codigo' => $c[0], 'descripcion' => $c[1], 'tipo' => $c[2], 'valor' => $c[3], 'monto_minimo' => $c[4],
+                    'usos_maximos' => $c[5], 'vigente_desde' => $c[6], 'vigente_hasta' => $c[7], 'activo' => $c[8],
+                ]);
+            }
 
             // ---- Materias primas (stock final, costo por unidad en Q) ----
             $mps = collect([
@@ -146,12 +179,35 @@ class DemoSeeder extends Seeder
             }
             // Garantiza ventas hoy para que el modo "Hoy" también muestre datos.
             $this->crearVenta($hoy->copy(), $hoy, $clientes, $productos, $usuarios, $estados, 'Completada');
+
+            // ---- Pedidos por encargo y cotizaciones recientes ----
+            $this->crearEncargosYCotizaciones($hoy, $clientes, $productos, $usuarios, $estados);
         });
 
         $this->command?->info(sprintf(
-            'Demo cargada: %d clientes, %d materias primas, %d productos, %d compras/ajustes, %d ventas.',
-            Cliente::count(), MateriaPrima::count(), Producto::count(), Compra::count(), Venta::count()
+            'Demo cargada: %d clientes, %d materias primas, %d productos, %d cupones, %d compras/ajustes, %d ventas/pedidos/cotizaciones, %d pagos.',
+            Cliente::count(), MateriaPrima::count(), Producto::count(), Cupon::count(), Compra::count(), Venta::count(), Pago::count()
         ));
+    }
+
+    /** Precio de lista a la fecha: el año anterior los precios eran ~5% más bajos. */
+    private function precioA(Producto $p, Carbon $fecha, Carbon $hoy): float
+    {
+        return $fecha->year < $hoy->year ? round($p->precio * 0.95, 2) : (float) $p->precio;
+    }
+
+    /** Arma las líneas de una venta: [id => cantidad, precio_unitario, descuento_porcentaje]. */
+    private function lineas($productos, Carbon $fecha, Carbon $hoy, int $maxProductos = 3, int $multiplicador = 1): array
+    {
+        $lineas = [];
+        foreach ($productos->shuffle()->take(mt_rand(1, $maxProductos)) as $p) {
+            $lineas[$p->id] = [
+                'cantidad' => mt_rand(1, $p->precio > 100 ? 2 : 6) * $multiplicador,
+                'precio_unitario' => $this->precioA($p, $fecha, $hoy),
+                'descuento_porcentaje' => mt_rand(1, 100) <= 8 ? 10.0 : 0.0, // alguna línea con 10% de descuento
+            ];
+        }
+        return $lineas;
     }
 
     private function crearVenta($fecha, $hoy, $clientes, $productos, $usuarios, $estados, ?string $estadoForzado = null): void
@@ -166,22 +222,55 @@ class DemoSeeder extends Seeder
             default => 'Completada',
         };
 
+        $cliente = $clientes->filter(fn ($c) => $c->created_at->lte($fecha))->whenEmpty(fn () => $clientes->take(1))->random();
+        $lineas = $this->lineas($productos, $fecha, $hoy);
+
+        // Descuento habitual del cliente y, a veces, un cupón vigente a esa fecha.
+        $descuentoTipo = 'porcentaje';
+        $descuentoValor = (float) $cliente->descuento_habitual;
+        $cupon = null;
+        if (mt_rand(1, 100) <= 14) {
+            $cupon = $this->cuponPara($fecha, $cliente);
+        }
+
+        $entregaRand = mt_rand(1, 100);
+        $tipoEntrega = $entregaRand <= 70 ? 'tienda' : ($entregaRand <= 90 ? 'domicilio' : 'recoger');
+        $envio = $tipoEntrega === 'domicilio' ? (float) mt_rand(15, 35) : 0.0;
+
+        $calculo = CalculoVenta::calcular($lineas, $descuentoTipo, $descuentoValor, $cupon, $envio);
+        // Un cupón con compra mínima que no se cumple no se aplica.
+        if ($cupon && $calculo['descuento_cupon'] > 0 && ($calculo['subtotal'] - $calculo['descuento_monto']) < $cupon->monto_minimo) {
+            $cupon = null;
+            $calculo = CalculoVenta::calcular($lineas, $descuentoTipo, $descuentoValor, null, $envio);
+        }
+
+        $credito = $cliente->dias_credito > 0 && mt_rand(1, 100) <= 85;
         $hora = $fecha->copy()->setTime(mt_rand(9, 18), mt_rand(0, 59));
+
         $venta = Venta::create([
+            'tipo' => 'venta',
             'fecha' => $fecha->toDateString(),
-            'total' => 0,
-            'cliente_id' => $clientes->filter(fn ($c) => $c->created_at->lte($fecha))->whenEmpty(fn () => $clientes->take(1))->random()->id,
+            'total' => $calculo['total'],
+            'subtotal' => $calculo['subtotal'],
+            'descuento_tipo' => $descuentoTipo,
+            'descuento_valor' => $descuentoValor,
+            'descuento_monto' => $calculo['descuento_monto'],
+            'cupon_id' => $cupon?->id,
+            'descuento_cupon' => $calculo['descuento_cupon'],
+            'tipo_entrega' => $tipoEntrega,
+            'costo_envio' => $envio,
+            'direccion_entrega' => $tipoEntrega === 'domicilio' ? $this->direcciones[array_rand($this->direcciones)] : null,
+            'fecha_entrega' => $tipoEntrega === 'domicilio' ? $fecha->copy()->addDays(mt_rand(0, 2))->toDateString() : null,
+            'forma_pago' => $credito ? 'credito' : 'contado',
+            'fecha_vencimiento' => $credito ? $fecha->copy()->addDays($cliente->dias_credito)->toDateString() : null,
+            'cliente_id' => $cliente->id,
             'usuario_id' => $usuarios[mt_rand(0, 1)],
             'created_at' => $hora, 'updated_at' => $hora,
         ]);
 
-        $total = 0;
-        foreach ($productos->shuffle()->take(mt_rand(1, 3)) as $p) {
-            $cantidad = mt_rand(1, $p->precio > 100 ? 2 : 6);
-            $venta->productos()->attach($p->id, ['cantidad' => $cantidad, 'created_at' => $hora, 'updated_at' => $hora]);
-            $total += $p->precio * $cantidad;
+        foreach ($lineas as $id => $l) {
+            $venta->productos()->attach($id, $l + ['created_at' => $hora, 'updated_at' => $hora]);
         }
-        $venta->forceFill(['total' => round($total, 2)])->saveQuietly();
 
         // El cambio a "Completada" ocurre unas horas después de registrar la venta.
         $horasHasta = $estado === 'Completada' ? mt_rand(2, 30) : 0;
@@ -189,5 +278,122 @@ class DemoSeeder extends Seeder
             'created_at' => $hora->copy()->addHours($horasHasta),
             'updated_at' => $hora->copy()->addHours($horasHasta),
         ]);
+
+        $this->registrarPagos($venta, $estado, $dias, $credito, $usuarios, $hora);
+    }
+
+    /** Cupón que estaba vigente (y activo o ya vencido pero usado en su época) en esa fecha. */
+    private function cuponPara(Carbon $fecha, Cliente $cliente): ?Cupon
+    {
+        $candidatos = collect($this->cupones)->filter(function (Cupon $c) use ($fecha, $cliente) {
+            if ($c->codigo === 'EVENTO5') return false;
+            if ($c->codigo === 'CUMPLE15' && ! $cliente->fecha_nacimiento) return false;
+            $dentro = (! $c->vigente_desde || $fecha->toDateString() >= $c->vigente_desde->toDateString())
+                && (! $c->vigente_hasta || $fecha->toDateString() <= $c->vigente_hasta->toDateString());
+            return $dentro && $fecha->year >= (int) $c->created_at->year - 1;
+        });
+
+        return $candidatos->isEmpty() ? null : $candidatos->random();
+    }
+
+    /** Pagos coherentes con la antigüedad: contado casi siempre pagado; crédito con abonos y algunos vencidos. */
+    private function registrarPagos(Venta $venta, string $estado, int $dias, bool $credito, array $usuarios, Carbon $hora): void
+    {
+        if ($estado === 'Cancelada' || $venta->total <= 0) return;
+
+        $metodos = ['efectivo', 'efectivo', 'tarjeta', 'transferencia', 'cheque'];
+        $crear = fn (float $monto, Carbon $fecha) => Pago::create([
+            'venta_id' => $venta->id, 'monto' => round($monto, 2), 'fecha' => $fecha->toDateString(),
+            'metodo' => $metodos[array_rand($metodos)],
+            'referencia' => mt_rand(1, 100) <= 30 ? 'REF-' . mt_rand(10000, 99999) : null,
+            'usuario_id' => $usuarios[mt_rand(0, 1)], 'created_at' => $hora, 'updated_at' => $hora,
+        ]);
+
+        if (! $credito) {
+            // Las ventas pendientes de los últimos días a veces aún no se cobran.
+            if ($estado === 'Pendiente' && mt_rand(1, 100) <= 50) return;
+            $crear($venta->total, $venta->fecha->copy());
+            return;
+        }
+
+        $plazo = $venta->fecha->diffInDays($venta->fecha_vencimiento);
+        if ($dias > $plazo + 10) {
+            // Crédito ya vencido: la mayoría se pagó en uno o dos abonos, unos pocos quedaron debiendo.
+            $r = mt_rand(1, 100);
+            if ($r <= 80) {
+                $crear($venta->total, $venta->fecha->copy()->addDays(mt_rand(5, $plazo)));
+            } elseif ($r <= 92) {
+                $primero = round($venta->total * 0.5, 2);
+                $crear($primero, $venta->fecha->copy()->addDays(mt_rand(3, 12)));
+                $crear($venta->total - $primero, $venta->fecha->copy()->addDays($plazo + mt_rand(0, 8)));
+            } else {
+                $crear($venta->total * 0.4, $venta->fecha->copy()->addDays(mt_rand(3, 12)));
+            }
+        } elseif (mt_rand(1, 100) <= 35) {
+            $crear($venta->total * (mt_rand(30, 60) / 100), $venta->fecha->copy()->addDays(mt_rand(0, min($dias, 5))));
+        }
+    }
+
+    private function crearEncargosYCotizaciones(Carbon $hoy, $clientes, $productos, array $usuarios, $estados): void
+    {
+        $corporativos = $clientes->filter(fn ($c) => in_array($c->tipo_cliente, ['empresa', 'restaurante_hotel', 'revendedor']))->values();
+
+        // Pedidos por encargo: entrega en las próximas semanas, con anticipo del 50%.
+        foreach ([[-6, 9, 'Pendiente'], [-3, 14, 'Procesando'], [-10, 4, 'Procesando'], [-1, 21, 'Pendiente']] as $i => [$offset, $entregaEn, $estado]) {
+            $fecha = $hoy->copy()->addDays($offset);
+            $cliente = $corporativos[$i % $corporativos->count()];
+            $lineas = $this->lineas($productos, $fecha, $hoy, 3, 4);
+            $cupon = $i === 0 ? $this->cupones['EVENTO5'] : null;
+            $calculo = CalculoVenta::calcular($lineas, 'porcentaje', (float) $cliente->descuento_habitual, $cupon, 0);
+            if ($cupon && ($calculo['subtotal'] - $calculo['descuento_monto']) < $cupon->monto_minimo) {
+                $cupon = null;
+                $calculo = CalculoVenta::calcular($lineas, 'porcentaje', (float) $cliente->descuento_habitual, null, 0);
+            }
+
+            $venta = Venta::create([
+                'tipo' => 'encargo', 'fecha' => $fecha->toDateString(),
+                'total' => $calculo['total'], 'subtotal' => $calculo['subtotal'],
+                'descuento_tipo' => 'porcentaje', 'descuento_valor' => $cliente->descuento_habitual,
+                'descuento_monto' => $calculo['descuento_monto'],
+                'cupon_id' => $cupon?->id, 'descuento_cupon' => $calculo['descuento_cupon'],
+                'tipo_entrega' => 'domicilio', 'costo_envio' => 35,
+                'direccion_entrega' => $this->direcciones[array_rand($this->direcciones)],
+                'fecha_entrega' => $hoy->copy()->addDays($entregaEn)->toDateString(),
+                'forma_pago' => 'credito', 'fecha_vencimiento' => $hoy->copy()->addDays($entregaEn + 15)->toDateString(),
+                'notas' => 'Pedido para evento. Empaque personalizado con tarjeta de agradecimiento.',
+                'cliente_id' => $cliente->id, 'usuario_id' => $usuarios[$i % 2],
+            ]);
+            $venta->update(['total' => $calculo['total'] + 35]);
+            foreach ($lineas as $id => $l) {
+                $venta->productos()->attach($id, $l);
+            }
+            $venta->estados()->attach($estados[$estado]);
+            Pago::create([
+                'venta_id' => $venta->id, 'monto' => round($venta->total * 0.5, 2), 'fecha' => $fecha->toDateString(),
+                'metodo' => 'transferencia', 'referencia' => 'ANTICIPO-' . mt_rand(1000, 9999), 'usuario_id' => $usuarios[$i % 2],
+            ]);
+        }
+
+        // Cotizaciones: unas vigentes, otras ya vencidas sin convertir.
+        foreach ([[-4, 11], [-9, 6], [-20, -5], [-35, -20], [-2, 13]] as $i => [$offset, $validaEn]) {
+            $fecha = $hoy->copy()->addDays($offset);
+            $cliente = $clientes[($i * 3 + 2) % $clientes->count()];
+            $lineas = $this->lineas($productos, $fecha, $hoy, 3, 2);
+            $calculo = CalculoVenta::calcular($lineas, 'porcentaje', (float) $cliente->descuento_habitual, null, 0);
+
+            $venta = Venta::create([
+                'tipo' => 'cotizacion', 'fecha' => $fecha->toDateString(),
+                'total' => $calculo['total'], 'subtotal' => $calculo['subtotal'],
+                'descuento_tipo' => 'porcentaje', 'descuento_valor' => $cliente->descuento_habitual,
+                'descuento_monto' => $calculo['descuento_monto'],
+                'tipo_entrega' => 'tienda', 'forma_pago' => 'contado',
+                'valida_hasta' => $hoy->copy()->addDays($validaEn)->toDateString(),
+                'notas' => 'Cotización enviada por correo. Pendiente de confirmación del cliente.',
+                'cliente_id' => $cliente->id, 'usuario_id' => $usuarios[$i % 2],
+            ]);
+            foreach ($lineas as $id => $l) {
+                $venta->productos()->attach($id, $l);
+            }
+        }
     }
 }

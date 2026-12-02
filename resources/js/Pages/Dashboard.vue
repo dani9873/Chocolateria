@@ -235,6 +235,8 @@ const exportarDatos = () => {
         kpi('Finanzas', 'Ingresos netos', finanzas.value.ingresosNetos, 'moneda'),
         kpi('Finanzas', 'Margen de ganancia', finanzas.value.margen, 'porcentaje'),
         kpi('Finanzas', 'Gastos en materia prima', finanzas.value.gastosMateriaPrima, 'moneda'),
+        kpi('Finanzas', 'Cuentas por cobrar', finanzas.value.cuentasPorCobrar?.total ?? 0, 'moneda'),
+        kpi('Finanzas', 'Saldo vencido', finanzas.value.cuentasPorCobrar?.vencido ?? 0, 'moneda'),
         kpi('Eficiencia', 'Tiempo de procesamiento de ventas (h)', eficiencia.value.tiempoProcesamientoHoras, 'numero'),
         kpi('Eficiencia', 'Tiempo de reposición (días)', eficiencia.value.tiempoReposicionDias, 'numero'),
         kpi('Eficiencia', 'Ventas por usuario', eficiencia.value.ventasPorUsuario, 'numero'),
@@ -482,7 +484,7 @@ const exportarDatos = () => {
                 <!-- Finanzas -->
                 <section class="bg-white shadow sm:rounded-lg p-6">
                     <h3 class="text-lg font-semibold mb-4">Métricas financieras</h3>
-                    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+                    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                         <KpiCard titulo="Ingresos brutos" :valor="finanzas.ingresosBrutos" :formato="formatoMoneda" :cargando="cargando"
                             detalle="Ventas válidas del período" />
                         <KpiCard titulo="Costo de materia prima" :valor="finanzas.costoMateriaPrima" :formato="formatoMoneda" :cargando="cargando"
@@ -493,6 +495,10 @@ const exportarDatos = () => {
                             detalle="Ingresos netos ÷ ingresos brutos" vacio="Sin ingresos en el período" />
                         <KpiCard titulo="Gastos en materia prima" :valor="finanzas.gastosMateriaPrima" :formato="formatoMoneda" :cargando="cargando"
                             detalle="Compras registradas (sin ajustes)" />
+                        <KpiCard titulo="Cuentas por cobrar" :valor="finanzas.cuentasPorCobrar?.total ?? 0" :formato="formatoMoneda" :cargando="cargando"
+                            :detalle="`${finanzas.cuentasPorCobrar?.ventas ?? 0} venta(s) con saldo pendiente (a hoy)`" />
+                        <KpiCard titulo="Saldo vencido" :valor="finanzas.cuentasPorCobrar?.vencido ?? 0" :formato="formatoMoneda" :cargando="cargando"
+                            :alerta="(finanzas.cuentasPorCobrar?.vencido ?? 0) > 0" detalle="Créditos que ya pasaron su fecha de vencimiento" />
                     </div>
                     <p v-if="finanzas.productosSinReceta?.length && !cargando" class="mt-3 text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-md px-3 py-2">
                         ⚠ Se vendieron productos sin receta ({{ finanzas.productosSinReceta.join(', ') }}). Su costo se cuenta como Q0, así que el margen sale más alto de lo real.

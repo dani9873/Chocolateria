@@ -4,84 +4,94 @@ namespace App\Http\Controllers;
 
 use App\Models\Venta;
 use App\Models\Cliente;
+use App\Models\Cupon;
+use App\Models\Pago;
 use App\Models\Producto;
 use App\Models\EstadoVenta;
+use App\Support\CalculoVenta;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 
 class VentaController extends Controller
 {
+    private const RELACIONES = [
+        'cliente:id,nombre', 'productos:id,nombre,precio', 'estados:id,nombre',
+        'usuario:id,name', 'pagos.usuario:id,name', 'cupon:id,codigo',
+    ];
+
     public function index()
     {
-        $ventas = Venta::with(['cliente:id,nombre', 'productos:id,nombre,precio', 'estados:id,nombre', 'usuario:id,name'])
+        $ventas = Venta::with(self::RELACIONES)
             ->orderByDesc('fecha')
             ->orderByDesc('id')
             ->get();
 
+        $cupones = Cupon::where('activo', true)->orderBy('codigo')->get()
+            ->map(fn (Cupon $c) => $c->toArray() + ['usos' => $c->usos()]);
+
         return Inertia::render('Modules/Ventas', [
             'ventas' => $ventas,
-            'clientes' => Cliente::orderBy('nombre')->get(['id', 'nombre']),
+            'clientes' => Cliente::orderBy('nombre')->get(['id', 'nombre', 'tipo_cliente', 'descuento_habitual', 'dias_credito']),
             'productos' => Producto::orderBy('nombre')->get(['id', 'nombre', 'precio', 'cantidadDisponible']),
             'estados' => EstadoVenta::orderBy('id')->get(['id', 'nombre']),
             'estadosAnulados' => Venta::ESTADOS_ANULADOS,
+            'cupones' => $cupones,
+            'metodosPago' => Pago::METODOS,
             'ventasPorMes' => $this->ventasUltimos12Meses(),
         ]);
     }
 
     public function store(Request $request)
     {
-        $this->validar($request);
-        $lineas = $this->consolidarLineas($request->productos);
+        $datos = $this->validar($request);
+        $lineas = $this->prepararLineas($request->productos);
 
-        DB::transaction(function () use ($request, $lineas) {
-            $venta = Venta::create([
-                'fecha' => $request->fecha,
-                'cliente_id' => $request->cliente_id,
-                'usuario_id' => auth()->id(),
-                'total' => 0,
-            ]);
+        DB::transaction(function () use ($request, $datos, $lineas) {
+            $calculo = $this->calcular($datos, $lineas);
 
-            if (! Venta::estadoEsAnulado($request->estado)) {
+            $venta = Venta::create($this->camposVenta($datos, $calculo) + ['usuario_id' => auth()->id()]);
+
+            if (! $venta->esCotizacion() && ! Venta::estadoEsAnulado($request->estado)) {
                 $this->descontarStock($lineas);
             }
 
-            $venta->update(['total' => $this->guardarLineas($venta, $lineas)]);
-            $venta->estados()->sync([$request->estado]);
+            $this->guardarLineas($venta, $lineas);
+            $this->sincronizarEstado($venta, $request->estado);
+            $this->registrarPagoInicial($venta, $datos);
         });
 
-        return redirect()->route('ventas.index')->with('success', 'Venta creada exitosamente.');
+        return redirect()->route('ventas.index')->with('success', $this->mensaje($datos['tipo'], 'creada'));
     }
 
     public function update(Request $request, Venta $venta)
     {
-        $this->validar($request);
-        $lineas = $this->consolidarLineas($request->productos);
+        $datos = $this->validar($request);
+        $lineas = $this->prepararLineas($request->productos);
 
-        DB::transaction(function () use ($request, $venta, $lineas) {
-            // Si la venta había descontado stock, se devuelve antes de aplicar las nuevas líneas.
-            if (! $venta->estaAnulada()) {
+        DB::transaction(function () use ($request, $venta, $datos, $lineas) {
+            // Si la venta tenía stock descontado, se devuelve antes de aplicar las nuevas líneas.
+            if ($venta->descuentaStock()) {
                 $this->devolverStock($venta);
             }
 
-            if (! Venta::estadoEsAnulado($request->estado)) {
+            if ($datos['tipo'] !== 'cotizacion' && ! Venta::estadoEsAnulado($request->estado)) {
                 $this->descontarStock($lineas);
             }
 
-            $venta->productos()->detach();
-            $total = $this->guardarLineas($venta, $lineas);
+            $calculo = $this->calcular($datos, $lineas, $venta);
 
-            $venta->update([
-                'fecha' => $request->fecha,
-                'cliente_id' => $request->cliente_id,
-                'total' => $total,
-            ]);
-            $venta->estados()->sync([$request->estado]);
+            $venta->productos()->detach();
+            $this->guardarLineas($venta, $lineas);
+            $venta->update($this->camposVenta($datos, $calculo));
+            $this->sincronizarEstado($venta, $request->estado);
+            $this->sincronizarPagos($venta->refresh(), $datos);
         });
 
-        return redirect()->route('ventas.index')->with('success', 'Venta actualizada exitosamente.');
+        return redirect()->route('ventas.index')->with('success', $this->mensaje($datos['tipo'], 'actualizada'));
     }
 
     public function updateEstado(Request $request, $id)
@@ -91,6 +101,10 @@ class VentaController extends Controller
         ]);
 
         $venta = Venta::with('productos')->findOrFail($id);
+
+        if ($venta->esCotizacion()) {
+            return response()->json(['error' => 'Una cotización no tiene estado. Conviértela en venta o pedido primero.'], 422);
+        }
 
         try {
             DB::transaction(function () use ($request, $venta) {
@@ -111,14 +125,75 @@ class VentaController extends Controller
 
         return response()->json([
             'success' => 'Estado de la venta actualizado exitosamente.',
-            'venta' => Venta::with(['cliente', 'productos', 'estados', 'usuario'])->findOrFail($id),
+            'venta' => Venta::with(self::RELACIONES)->findOrFail($id),
         ]);
+    }
+
+    /**
+     * Convierte una cotización en venta o pedido por encargo: descuenta el inventario y la deja "Pendiente".
+     */
+    public function convertir(Request $request, Venta $venta)
+    {
+        $request->validate(['tipo' => ['required', Rule::in(['venta', 'encargo'])]]);
+
+        if (! $venta->esCotizacion()) {
+            return back()->with('error', 'Solo se pueden convertir cotizaciones.');
+        }
+
+        DB::transaction(function () use ($request, $venta) {
+            $lineas = $venta->productos()->get()
+                ->mapWithKeys(fn ($p) => [$p->id => (int) $p->pivot->cantidad])->all();
+
+            $this->descontarStock($lineas);
+
+            $venta->update([
+                'tipo' => $request->tipo,
+                'fecha' => Carbon::today()->toDateString(),
+                'valida_hasta' => null,
+            ]);
+            $venta->estados()->sync([EstadoVenta::where('nombre', 'Pendiente')->value('id')]);
+        });
+
+        return redirect()->route('ventas.index')->with('success', 'Cotización convertida. Registra el pago o abono cuando el cliente lo realice.');
+    }
+
+    public function storePago(Request $request, Venta $venta)
+    {
+        if ($venta->esCotizacion() || $venta->estaAnulada()) {
+            return back()->with('error', 'No se pueden registrar pagos en una cotización o una venta anulada.');
+        }
+
+        $datos = $request->validate([
+            'monto' => 'required|numeric|min:0.01',
+            'fecha' => 'required|date',
+            'metodo' => ['required', Rule::in(Pago::METODOS)],
+            'referencia' => 'nullable|string|max:100',
+        ]);
+
+        $monto = round((float) $datos['monto'], 2);
+        if ($monto > $venta->saldo + 0.001) {
+            throw ValidationException::withMessages([
+                'monto' => 'El abono no puede superar el saldo pendiente (Q' . number_format($venta->saldo, 2) . ').',
+            ]);
+        }
+
+        $venta->pagos()->create(['monto' => $monto, 'usuario_id' => auth()->id()] + $datos);
+
+        return back()->with('success', 'Abono registrado.');
+    }
+
+    public function destroyPago(Venta $venta, Pago $pago)
+    {
+        abort_unless($pago->venta_id === $venta->id, 404);
+        $pago->delete();
+
+        return back()->with('success', 'Abono eliminado.');
     }
 
     public function destroy(Venta $venta)
     {
         DB::transaction(function () use ($venta) {
-            if (! $venta->estaAnulada()) {
+            if ($venta->descuentaStock()) {
                 $this->devolverStock($venta);
             }
 
@@ -127,43 +202,228 @@ class VentaController extends Controller
             $venta->delete();
         });
 
-        return redirect()->route('ventas.index')->with('success', 'Venta eliminada y stock devuelto.');
+        return redirect()->route('ventas.index')->with('success', 'Registro eliminado y stock devuelto.');
     }
 
-    private function validar(Request $request): void
+    private function mensaje(string $tipo, string $accion): string
     {
-        $request->validate([
+        return match ($tipo) {
+            'cotizacion' => "Cotización {$accion} exitosamente.",
+            'encargo' => 'Pedido por encargo ' . ($accion === 'creada' ? 'creado' : 'actualizado') . ' exitosamente.',
+            default => "Venta {$accion} exitosamente.",
+        };
+    }
+
+    private function validar(Request $request): array
+    {
+        $tipo = $request->input('tipo', 'venta');
+        $esCotizacion = $tipo === 'cotizacion';
+        $descuentoTipo = $request->input('descuento_tipo', 'porcentaje');
+
+        $datos = $request->validate([
+            'tipo' => ['nullable', Rule::in(Venta::TIPOS)],
             'fecha' => 'required|date',
             'cliente_id' => 'required|exists:clientes,id',
             'productos' => 'required|array|min:1',
             'productos.*.id' => 'required|exists:productos,id',
             'productos.*.cantidad' => 'required|integer|min:1',
-            'estado' => 'required|exists:estados_ventas,id',
+            'productos.*.precio_unitario' => 'nullable|numeric|min:0',
+            'productos.*.descuento_porcentaje' => 'nullable|numeric|min:0|max:100',
+            'estado' => [$esCotizacion ? 'nullable' : 'required', 'exists:estados_ventas,id'],
+            'descuento_tipo' => ['nullable', Rule::in(['porcentaje', 'monto'])],
+            'descuento_valor' => ['nullable', 'numeric', 'min:0', $descuentoTipo === 'porcentaje' ? 'max:100' : 'max:99999999'],
+            'cupon' => 'nullable|string|max:40',
+            'tipo_entrega' => ['required', Rule::in(Venta::TIPOS_ENTREGA)],
+            'costo_envio' => 'nullable|numeric|min:0|max:99999999',
+            'direccion_entrega' => [Rule::requiredIf($request->input('tipo_entrega') === 'domicilio'), 'nullable', 'string', 'max:500'],
+            'fecha_entrega' => [Rule::requiredIf($tipo === 'encargo'), 'nullable', 'date', 'after_or_equal:fecha'],
+            'forma_pago' => ['required', Rule::in(['contado', 'credito'])],
+            'metodo_pago' => ['nullable', Rule::in(Pago::METODOS)],
+            'abono_inicial' => 'nullable|numeric|min:0',
+            'fecha_vencimiento' => 'nullable|date|after_or_equal:fecha',
+            'valida_hasta' => 'nullable|date|after_or_equal:fecha',
+            'notas' => 'nullable|string|max:1000',
         ], [
             'productos.required' => 'Agrega al menos un producto.',
             'productos.*.id.required' => 'Selecciona el producto en cada línea.',
             'productos.*.cantidad.min' => 'La cantidad debe ser al menos 1.',
+            'direccion_entrega.required' => 'Indica la dirección de entrega a domicilio.',
+            'fecha_entrega.required' => 'Indica la fecha de entrega del pedido por encargo.',
         ]);
+
+        $datos['tipo'] = $tipo;
+        $datos['descuento_tipo'] = $descuentoTipo;
+        $datos['descuento_valor'] = round((float) ($datos['descuento_valor'] ?? 0), 2);
+        $datos['costo_envio'] = $datos['tipo_entrega'] === 'domicilio' ? round((float) ($datos['costo_envio'] ?? 0), 2) : 0.0;
+        $datos['direccion_entrega'] = $datos['tipo_entrega'] === 'domicilio' ? ($datos['direccion_entrega'] ?? null) : null;
+
+        return $datos;
     }
 
     /**
-     * Une líneas repetidas del mismo producto: [producto_id => cantidad].
+     * Une líneas repetidas del mismo producto y fija el precio de cada línea:
+     * [producto_id => ['cantidad', 'precio_unitario', 'descuento_porcentaje']].
      */
-    private function consolidarLineas(array $productos): array
+    private function prepararLineas(array $productos): array
     {
+        $precios = Producto::whereIn('id', collect($productos)->pluck('id'))->pluck('precio', 'id');
         $lineas = [];
+
         foreach ($productos as $p) {
-            $lineas[$p['id']] = ($lineas[$p['id']] ?? 0) + (int) $p['cantidad'];
+            $id = (int) $p['id'];
+            if (isset($lineas[$id])) {
+                $lineas[$id]['cantidad'] += (int) $p['cantidad'];
+                continue;
+            }
+            $lineas[$id] = [
+                'cantidad' => (int) $p['cantidad'],
+                'precio_unitario' => round((float) ($p['precio_unitario'] ?? $precios[$id]), 2),
+                'descuento_porcentaje' => round((float) ($p['descuento_porcentaje'] ?? 0), 2),
+            ];
         }
+
         return $lineas;
     }
 
+    /**
+     * Totales de la venta; valida el cupón contra la base ya descontada.
+     */
+    private function calcular(array $datos, array $lineas, ?Venta $actual = null): array
+    {
+        $cupon = null;
+
+        if (! empty($datos['cupon'])) {
+            $cupon = Cupon::whereRaw('LOWER(codigo) = ?', [mb_strtolower(trim($datos['cupon']))])->first();
+            if (! $cupon) {
+                throw ValidationException::withMessages(['cupon' => 'El cupón no existe.']);
+            }
+
+            $sinCupon = CalculoVenta::calcular($lineas, $datos['descuento_tipo'], $datos['descuento_valor'], null, 0);
+            $base = $sinCupon['subtotal'] - $sinCupon['descuento_monto'];
+
+            // Al editar una venta que ya usa este cupón no se vuelve a exigir vigencia ni usos.
+            $yaLoUsaba = $actual && $actual->cupon_id === $cupon->id;
+            if (! $yaLoUsaba && ($motivo = $cupon->motivoInvalido($base, $actual?->id))) {
+                throw ValidationException::withMessages(['cupon' => $motivo]);
+            }
+        }
+
+        $calculo = CalculoVenta::calcular($lineas, $datos['descuento_tipo'], $datos['descuento_valor'], $cupon, $datos['costo_envio']);
+        $calculo['cupon_id'] = $cupon?->id;
+
+        return $calculo;
+    }
+
+    private function camposVenta(array $datos, array $calculo): array
+    {
+        $esCotizacion = $datos['tipo'] === 'cotizacion';
+
+        return [
+            'tipo' => $datos['tipo'],
+            'fecha' => $datos['fecha'],
+            'cliente_id' => $datos['cliente_id'],
+            'subtotal' => $calculo['subtotal'],
+            'descuento_tipo' => $datos['descuento_tipo'],
+            'descuento_valor' => $datos['descuento_valor'],
+            'descuento_monto' => $calculo['descuento_monto'],
+            'cupon_id' => $calculo['cupon_id'],
+            'descuento_cupon' => $calculo['descuento_cupon'],
+            'tipo_entrega' => $datos['tipo_entrega'],
+            'costo_envio' => $datos['costo_envio'],
+            'direccion_entrega' => $datos['direccion_entrega'],
+            'fecha_entrega' => $datos['fecha_entrega'] ?? null,
+            'forma_pago' => $datos['forma_pago'],
+            'fecha_vencimiento' => $this->vencimiento($datos),
+            'valida_hasta' => $esCotizacion
+                ? ($datos['valida_hasta'] ?? Carbon::parse($datos['fecha'])->addDays(15)->toDateString())
+                : null,
+            'notas' => $datos['notas'] ?? null,
+            'total' => $calculo['total'],
+        ];
+    }
+
+    /** Solo las ventas a crédito vencen: usa la fecha indicada o los días de crédito del cliente (30 por defecto). */
+    private function vencimiento(array $datos): ?string
+    {
+        if ($datos['tipo'] === 'cotizacion' || $datos['forma_pago'] !== 'credito') {
+            return null;
+        }
+
+        if (! empty($datos['fecha_vencimiento'])) {
+            return Carbon::parse($datos['fecha_vencimiento'])->toDateString();
+        }
+
+        $dias = (int) Cliente::whereKey($datos['cliente_id'])->value('dias_credito') ?: 30;
+
+        return Carbon::parse($datos['fecha'])->addDays($dias)->toDateString();
+    }
+
+    private function sincronizarEstado(Venta $venta, $estadoId): void
+    {
+        if ($venta->esCotizacion() || ! $estadoId) {
+            $venta->estados()->detach();
+        } else {
+            $venta->estados()->sync([$estadoId]);
+        }
+    }
+
+    /** Al crear: contado con método = pagada completa; crédito con abono inicial = primer abono. */
+    private function registrarPagoInicial(Venta $venta, array $datos): void
+    {
+        if ($venta->esCotizacion()) {
+            return;
+        }
+
+        if ($venta->forma_pago === 'contado') {
+            if (! empty($datos['metodo_pago']) && $venta->total > 0) {
+                $venta->pagos()->create(['monto' => $venta->total, 'fecha' => $venta->fecha, 'metodo' => $datos['metodo_pago'], 'usuario_id' => auth()->id()]);
+            }
+            return;
+        }
+
+        $abono = round((float) ($datos['abono_inicial'] ?? 0), 2);
+        if ($abono > $venta->total + 0.001) {
+            throw ValidationException::withMessages(['abono_inicial' => 'El abono inicial no puede superar el total (Q' . number_format($venta->total, 2) . ').']);
+        }
+        if ($abono > 0) {
+            $venta->pagos()->create(['monto' => $abono, 'fecha' => $venta->fecha, 'metodo' => $datos['metodo_pago'] ?? 'efectivo', 'usuario_id' => auth()->id()]);
+        }
+    }
+
+    /** Al editar: contado con método reemplaza los pagos por uno completo; en crédito se respetan los abonos. */
+    private function sincronizarPagos(Venta $venta, array $datos): void
+    {
+        if ($venta->esCotizacion()) {
+            $venta->pagos()->delete();
+            return;
+        }
+
+        if ($venta->forma_pago === 'contado' && ! empty($datos['metodo_pago'])) {
+            $venta->pagos()->delete();
+            if ($venta->total > 0) {
+                $venta->pagos()->create(['monto' => $venta->total, 'fecha' => $venta->fecha, 'metodo' => $datos['metodo_pago'], 'usuario_id' => auth()->id()]);
+            }
+            return;
+        }
+
+        $pagado = round((float) $venta->pagos()->sum('monto'), 2);
+        if ($pagado > $venta->total + 0.001) {
+            throw ValidationException::withMessages([
+                'total' => 'Los abonos registrados (Q' . number_format($pagado, 2) . ') superan el nuevo total. Elimina un abono primero.',
+            ]);
+        }
+    }
+
+    /**
+     * @param array $lineas [producto_id => cantidad] o [producto_id => ['cantidad' => ..]]
+     */
     private function descontarStock(array $lineas): void
     {
-        $productos = Producto::whereIn('id', array_keys($lineas))->lockForUpdate()->get()->keyBy('id');
+        $cantidades = array_map(fn ($l) => is_array($l) ? $l['cantidad'] : $l, $lineas);
+        $productos = Producto::whereIn('id', array_keys($cantidades))->lockForUpdate()->get()->keyBy('id');
         $faltantes = [];
 
-        foreach ($lineas as $id => $cantidad) {
+        foreach ($cantidades as $id => $cantidad) {
             $producto = $productos[$id];
             if ($producto->cantidadDisponible < $cantidad) {
                 $faltantes[] = "{$producto->nombre} (disponible: {$producto->cantidadDisponible}, pedido: {$cantidad})";
@@ -176,7 +436,7 @@ class VentaController extends Controller
             ]);
         }
 
-        foreach ($lineas as $id => $cantidad) {
+        foreach ($cantidades as $id => $cantidad) {
             $productos[$id]->decrement('cantidadDisponible', $cantidad);
         }
     }
@@ -189,19 +449,17 @@ class VentaController extends Controller
     }
 
     /**
-     * Asocia las líneas a la venta y devuelve el total calculado con los precios actuales.
+     * Asocia las líneas con el precio y el descuento vigentes al momento de la venta.
      */
-    private function guardarLineas(Venta $venta, array $lineas): float
+    private function guardarLineas(Venta $venta, array $lineas): void
     {
-        $precios = Producto::whereIn('id', array_keys($lineas))->pluck('precio', 'id');
-        $total = 0;
-
-        foreach ($lineas as $id => $cantidad) {
-            $venta->productos()->attach($id, ['cantidad' => $cantidad]);
-            $total += $precios[$id] * $cantidad;
+        foreach ($lineas as $id => $l) {
+            $venta->productos()->attach($id, [
+                'cantidad' => $l['cantidad'],
+                'precio_unitario' => $l['precio_unitario'],
+                'descuento_porcentaje' => $l['descuento_porcentaje'],
+            ]);
         }
-
-        return round($total, 2);
     }
 
     private function ventasUltimos12Meses(): array

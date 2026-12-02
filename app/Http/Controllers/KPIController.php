@@ -70,6 +70,7 @@ class KPIController extends Controller
             'clientes' => $clientes,
             'inventario' => $this->kpisInventario($totalVentas),
             'finanzas' => [
+                'cuentasPorCobrar' => $this->cuentasPorCobrar(),
                 'ingresosBrutos' => $totalVentas,
                 'costoMateriaPrima' => $costoMateriaPrima['costo'],
                 'productosSinReceta' => $costoMateriaPrima['productosSinReceta'],
@@ -160,6 +161,7 @@ class KPIController extends Controller
             ->join('ventas', 'ventas.id', '=', 'venta_producto.idventa')
             ->join('productos', 'productos.id', '=', 'venta_producto.idProducto')
             ->whereBetween('ventas.fecha', [$inicio->toDateString(), $fin->toDateString()])
+            ->where('ventas.tipo', '!=', 'cotizacion')
             ->whereNotIn('ventas.id', $this->idsVentasAnuladas());
     }
 
@@ -170,7 +172,7 @@ class KPIController extends Controller
             ->select(
                 'productos.nombre',
                 DB::raw('SUM(venta_producto.cantidad) as cantidad'),
-                DB::raw('SUM(venta_producto.cantidad * productos.precio) as ingresos')
+                DB::raw('SUM(venta_producto.cantidad * COALESCE(venta_producto.precio_unitario, productos.precio) * (1 - venta_producto.descuento_porcentaje / 100)) as ingresos')
             )
             ->orderByDesc('cantidad')
             ->limit(5)
@@ -185,6 +187,7 @@ class KPIController extends Controller
     private function distribucionEstados(Carbon $inicio, Carbon $fin)
     {
         return Venta::with('estados:id,nombre')
+            ->where('tipo', '!=', 'cotizacion')
             ->whereBetween('fecha', [$inicio->toDateString(), $fin->toDateString()])
             ->get(['id'])
             ->groupBy(fn ($v) => optional($v->estados->first())->nombre ?? 'Sin estado')
@@ -273,6 +276,25 @@ class KPIController extends Controller
             ->pluck('productos.nombre');
 
         return ['costo' => round($costo, 2), 'productosSinReceta' => $sinReceta];
+    }
+
+    /**
+     * Saldo pendiente de todas las ventas válidas (a la fecha de hoy) y cuánto de eso ya venció.
+     */
+    private function cuentasPorCobrar(): array
+    {
+        $hoy = Carbon::today()->toDateString();
+        $pendientes = Venta::validas()
+            ->withSum('pagos as pagado_suma', 'monto')
+            ->get(['id', 'total', 'fecha_vencimiento'])
+            ->map(fn ($v) => ['saldo' => round($v->total - (float) $v->pagado_suma, 2), 'vence' => $v->fecha_vencimiento?->toDateString()])
+            ->filter(fn ($v) => $v['saldo'] > 0.004);
+
+        return [
+            'total' => round($pendientes->sum('saldo'), 2),
+            'vencido' => round($pendientes->filter(fn ($v) => $v['vence'] && $v['vence'] < $hoy)->sum('saldo'), 2),
+            'ventas' => $pendientes->count(),
+        ];
     }
 
     private function tiempoProcesamientoVentas(Carbon $inicio, Carbon $fin): ?float

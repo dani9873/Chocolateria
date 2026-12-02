@@ -71,6 +71,9 @@ const logout = () => {
                                 <NavLink :href="route('ventas.index')" :active="route().current('ventas.index')">
                                     Ventas
                                 </NavLink>
+                                <NavLink :href="route('cupones.index')" :active="route().current('cupones.index')">
+                                    Cupones
+                                </NavLink>
                                 <NavLink :href="route('compras.index')" :active="route().current('compras.index')">
                                     Compras
                                 </NavLink>
@@ -279,6 +282,9 @@ const logout = () => {
                         </ResponsiveNavLink>
                         <ResponsiveNavLink :href="route('ventas.index')" :active="route().current('ventas.index')">
                             Ventas
+                        </ResponsiveNavLink>
+                        <ResponsiveNavLink :href="route('cupones.index')" :active="route().current('cupones.index')">
+                            Cupones
                         </ResponsiveNavLink>
                         <ResponsiveNavLink :href="route('compras.index')" :active="route().current('compras.index')">
                             Compras

@@ -8,33 +8,54 @@ import JetInputLabel from '@/Components/InputLabel.vue';
 import JetInputError from '@/Components/InputError.vue';
 import Paginacion from '@/Components/Paginacion.vue';
 import { useTabla } from '@/utils/useTabla';
-import { formatoFechaHora, fechaEnRango, descargarLibro } from '@/utils/formato';
+import {
+    aNumero, formatoMoneda, formatoFechaHora, fechaEnRango, descargarLibro,
+    TIPOS_CLIENTE, diasParaCumple, formatoCumple,
+} from '@/utils/formato';
 
 const props = defineProps({
     clientes: { type: Array, default: () => [] },
 });
 
+const input = 'mt-1 block w-full border-gray-300 focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50 rounded-md shadow-sm';
+
 const showModal = ref(false);
 const isViewMode = ref(false);
 const editingCliente = ref(null);
 const search = ref('');
+const filtroTipo = ref('');
+const soloConSaldo = ref(false);
 const fechaInicio = ref('');
 const fechaFin = ref('');
 
 const columnas = [
     { clave: 'nombre', etiqueta: 'Nombre' },
-    { clave: 'email', etiqueta: 'Email' },
+    { clave: 'tipo_cliente', etiqueta: 'Tipo' },
     { clave: 'telefono', etiqueta: 'Teléfono' },
+    { clave: 'cumple', etiqueta: 'Cumpleaños' },
     { clave: 'ventas_count', etiqueta: 'Ventas' },
-    { clave: 'created_at', etiqueta: 'Fecha de creación' },
-    { clave: 'updated_at', etiqueta: 'Última actualización' },
+    { clave: 'total_comprado', etiqueta: 'Total comprado' },
+    { clave: 'saldo_pendiente', etiqueta: 'Saldo pendiente' },
 ];
+
+const colorTipo = (tipo) => ({
+    consumidor_final: 'bg-gray-100 text-gray-700',
+    empresa: 'bg-blue-100 text-blue-800',
+    restaurante_hotel: 'bg-amber-100 text-amber-800',
+    revendedor: 'bg-purple-100 text-purple-800',
+}[tipo] ?? 'bg-gray-100 text-gray-700');
 
 const form = useForm({
     id: null,
     nombre: '',
     email: '',
     telefono: '',
+    tipo_cliente: 'consumidor_final',
+    fecha_nacimiento: '',
+    preferencias: '',
+    notas: '',
+    descuento_habitual: 0,
+    dias_credito: 0,
 });
 
 const filteredClientes = computed(() => {
@@ -43,13 +64,30 @@ const filteredClientes = computed(() => {
         (!texto ||
             c.nombre?.toLowerCase().includes(texto) ||
             c.email?.toLowerCase().includes(texto) ||
-            c.telefono?.toLowerCase().includes(texto)) &&
+            c.telefono?.toLowerCase().includes(texto) ||
+            c.preferencias?.toLowerCase().includes(texto)) &&
+        (!filtroTipo.value || c.tipo_cliente === filtroTipo.value) &&
+        (!soloConSaldo.value || aNumero(c.saldo_pendiente) > 0) &&
         fechaEnRango(c.created_at, fechaInicio.value, fechaFin.value)
     );
 });
 
-const tabla = useTabla(filteredClientes, { orden: 'nombre' });
-watch([search, fechaInicio, fechaFin], tabla.reiniciarPagina);
+const tabla = useTabla(filteredClientes, {
+    orden: 'nombre',
+    columnas: { cumple: (c) => diasParaCumple(c.fecha_nacimiento) ?? 9999 },
+});
+watch([search, filtroTipo, soloConSaldo, fechaInicio, fechaFin], tabla.reiniciarPagina);
+
+// Cumpleaños en los próximos 30 días.
+const cumpleaneros = computed(() =>
+    props.clientes
+        .map((c) => ({ ...c, dias: diasParaCumple(c.fecha_nacimiento) }))
+        .filter((c) => c.dias !== null && c.dias <= 30)
+        .sort((a, b) => a.dias - b.dias)
+);
+const textoDias = (d) => (d === 0 ? 'hoy' : d === 1 ? 'mañana' : `en ${d} días`);
+
+const saldoTotal = computed(() => props.clientes.reduce((s, c) => s + aNumero(c.saldo_pendiente), 0));
 
 const openModal = (cliente = null, viewMode = false) => {
     isViewMode.value = viewMode;
@@ -60,6 +98,12 @@ const openModal = (cliente = null, viewMode = false) => {
         form.nombre = cliente.nombre;
         form.email = cliente.email ?? '';
         form.telefono = cliente.telefono ?? '';
+        form.tipo_cliente = cliente.tipo_cliente ?? 'consumidor_final';
+        form.fecha_nacimiento = cliente.fecha_nacimiento ?? '';
+        form.preferencias = cliente.preferencias ?? '';
+        form.notas = cliente.notas ?? '';
+        form.descuento_habitual = aNumero(cliente.descuento_habitual);
+        form.dias_credito = cliente.dias_credito ?? 0;
     } else {
         editingCliente.value = null;
         form.reset();
@@ -76,6 +120,12 @@ const closeModal = () => {
 
 const submitForm = () => {
     const opciones = { preserveScroll: true, onSuccess: () => closeModal() };
+    form.transform((d) => ({
+        ...d,
+        fecha_nacimiento: d.fecha_nacimiento || null,
+        preferencias: d.preferencias || null,
+        notas: d.notas || null,
+    }));
     if (form.id) {
         form.put(route('clientes.update', form.id), opciones);
     } else {
@@ -95,17 +145,31 @@ const exportClientes = () => {
         titulo: 'Chocolatería · Listado de clientes',
         columnas: [
             { clave: 'nombre', titulo: 'Nombre', ancho: 30 },
-            { clave: 'email', titulo: 'Correo electrónico', ancho: 34 },
-            { clave: 'telefono', titulo: 'Teléfono', ancho: 16, alinear: 'center' },
-            { clave: 'ventas', titulo: 'Ventas', formato: 'entero', ancho: 12, total: true },
-            { clave: 'creado', titulo: 'Fecha de creación', ancho: 24, alinear: 'center' },
+            { clave: 'tipo', titulo: 'Tipo de cliente', ancho: 20 },
+            { clave: 'email', titulo: 'Correo electrónico', ancho: 32 },
+            { clave: 'telefono', titulo: 'Teléfono', ancho: 14, alinear: 'center' },
+            { clave: 'cumple', titulo: 'Cumpleaños', ancho: 13, alinear: 'center' },
+            { clave: 'descuento', titulo: 'Descuento habitual', formato: 'porcentaje', ancho: 16 },
+            { clave: 'credito', titulo: 'Días de crédito', formato: 'entero', ancho: 14 },
+            { clave: 'preferencias', titulo: 'Preferencias / alergias', ancho: 34 },
+            { clave: 'notas', titulo: 'Notas internas', ancho: 34 },
+            { clave: 'ventas', titulo: 'Ventas', formato: 'entero', ancho: 10, total: true },
+            { clave: 'comprado', titulo: 'Total comprado', formato: 'moneda', ancho: 16, total: true },
+            { clave: 'saldo', titulo: 'Saldo pendiente', formato: 'moneda', ancho: 16, total: true },
         ],
         filas: tabla.ordenadas.value.map((c) => ({
             nombre: c.nombre,
+            tipo: TIPOS_CLIENTE[c.tipo_cliente] ?? c.tipo_cliente,
             email: c.email ?? '',
             telefono: c.telefono,
+            cumple: c.fecha_nacimiento ? formatoCumple(c.fecha_nacimiento) : '',
+            descuento: aNumero(c.descuento_habitual),
+            credito: c.dias_credito ?? 0,
+            preferencias: c.preferencias ?? '',
+            notas: c.notas ?? '',
             ventas: c.ventas_count ?? 0,
-            creado: formatoFechaHora(c.created_at),
+            comprado: aNumero(c.total_comprado),
+            saldo: aNumero(c.saldo_pendiente),
         })),
     }], 'clientes.xlsx');
 };
@@ -122,6 +186,13 @@ const exportClientes = () => {
         <div class="py-12">
             <div class="max-w-7xl mx-auto sm:px-6 lg:px-8">
                 <div class="bg-white overflow-hidden shadow-xl sm:rounded-lg p-6">
+                    <div v-if="cumpleaneros.length" class="mb-4 rounded-md border border-pink-200 bg-pink-50 px-4 py-3 text-sm text-pink-900">
+                        🎂 <strong>Cumpleaños próximos:</strong>
+                        <span v-for="(c, i) in cumpleaneros" :key="c.id">
+                            {{ i ? ' · ' : ' ' }}{{ c.nombre }} ({{ formatoCumple(c.fecha_nacimiento) }}, {{ textoDias(c.dias) }})
+                        </span>
+                    </div>
+
                     <div class="mb-4 flex justify-between">
                         <button type="button" @click="openModal()"
                             class="inline-flex items-center px-4 py-2 bg-gray-800 border border-transparent rounded-md font-semibold text-xs text-white uppercase tracking-widest hover:bg-gray-700 active:bg-gray-900 focus:outline-none focus:border-gray-900 focus:ring focus:ring-gray-300 disabled:opacity-25 transition">
@@ -133,31 +204,38 @@ const exportClientes = () => {
                         </button>
                     </div>
 
-                    <div class="mb-4 grid grid-cols-1 md:grid-cols-3 gap-4">
-                        <input v-model="search" type="text" placeholder="Buscar por nombre, email o teléfono..."
-                            class="w-full border-gray-300 focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50 rounded-md shadow-sm" />
+                    <div class="mb-4 grid grid-cols-1 md:grid-cols-5 gap-4 items-end">
+                        <input v-model="search" type="text" placeholder="Buscar nombre, email, teléfono o preferencia..."
+                            :class="input" class="!mt-0 md:col-span-2" />
+                        <select v-model="filtroTipo" :class="input" class="!mt-0">
+                            <option value="">Todos los tipos</option>
+                            <option v-for="(etiqueta, clave) in TIPOS_CLIENTE" :key="clave" :value="clave">{{ etiqueta }}</option>
+                        </select>
                         <label class="text-sm text-gray-600">Creado desde
-                            <input v-model="fechaInicio" type="date"
-                                class="w-full border-gray-300 focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50 rounded-md shadow-sm" />
+                            <input v-model="fechaInicio" type="date" :class="input" />
                         </label>
                         <label class="text-sm text-gray-600">Creado hasta
-                            <input v-model="fechaFin" type="date" :min="fechaInicio || undefined"
-                                class="w-full border-gray-300 focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50 rounded-md shadow-sm" />
+                            <input v-model="fechaFin" type="date" :min="fechaInicio || undefined" :class="input" />
                         </label>
                     </div>
+                    <label class="mb-4 flex items-center gap-2 text-sm text-gray-600">
+                        <input v-model="soloConSaldo" type="checkbox" class="rounded border-gray-300 text-indigo-600" />
+                        Solo clientes con saldo pendiente
+                        <span v-if="saldoTotal > 0" class="text-red-700 font-semibold">(por cobrar: {{ formatoMoneda(saldoTotal) }})</span>
+                    </label>
 
                     <div class="overflow-x-auto">
                         <table class="w-full">
                             <thead>
                                 <tr class="bg-gray-100 text-gray-600 uppercase text-sm leading-normal">
                                     <th v-for="col in columnas" :key="col.clave" @click="tabla.changeSort(col.clave)"
-                                        class="py-3 px-6 text-left cursor-pointer select-none">
+                                        class="py-3 px-4 text-left cursor-pointer select-none">
                                         {{ col.etiqueta }}
                                         <span v-if="tabla.sortColumn.value === col.clave">
                                             {{ tabla.sortDirection.value === 'asc' ? '▲' : '▼' }}
                                         </span>
                                     </th>
-                                    <th class="py-3 px-6 text-center">Acciones</th>
+                                    <th class="py-3 px-4 text-center">Acciones</th>
                                 </tr>
                             </thead>
                             <tbody class="text-gray-600 text-sm font-light">
@@ -168,13 +246,24 @@ const exportClientes = () => {
                                 </tr>
                                 <tr v-for="cliente in tabla.paginadas.value" :key="cliente.id"
                                     class="border-b border-gray-200 hover:bg-gray-100">
-                                    <td class="py-3 px-6 text-left whitespace-nowrap">{{ cliente.nombre }}</td>
-                                    <td class="py-3 px-6 text-left whitespace-nowrap">{{ cliente.email || '—' }}</td>
-                                    <td class="py-3 px-6 text-left whitespace-nowrap">{{ cliente.telefono }}</td>
-                                    <td class="py-3 px-6 text-left whitespace-nowrap">{{ cliente.ventas_count ?? 0 }}</td>
-                                    <td class="py-3 px-6 text-left whitespace-nowrap">{{ formatoFechaHora(cliente.created_at) }}</td>
-                                    <td class="py-3 px-6 text-left whitespace-nowrap">{{ formatoFechaHora(cliente.updated_at) }}</td>
-                                    <td class="py-3 px-6 text-center">
+                                    <td class="py-3 px-4 text-left whitespace-nowrap">
+                                        {{ cliente.nombre }}
+                                        <span v-if="cliente.preferencias" class="ml-1" title="Tiene preferencias o alergias">⚠</span>
+                                    </td>
+                                    <td class="py-3 px-4 text-left whitespace-nowrap">
+                                        <span class="px-2 py-1 rounded-full text-xs font-semibold" :class="colorTipo(cliente.tipo_cliente)">
+                                            {{ TIPOS_CLIENTE[cliente.tipo_cliente] ?? cliente.tipo_cliente }}
+                                        </span>
+                                    </td>
+                                    <td class="py-3 px-4 text-left whitespace-nowrap">{{ cliente.telefono }}</td>
+                                    <td class="py-3 px-4 text-left whitespace-nowrap">{{ formatoCumple(cliente.fecha_nacimiento) }}</td>
+                                    <td class="py-3 px-4 text-left whitespace-nowrap">{{ cliente.ventas_count ?? 0 }}</td>
+                                    <td class="py-3 px-4 text-left whitespace-nowrap">{{ formatoMoneda(cliente.total_comprado) }}</td>
+                                    <td class="py-3 px-4 text-left whitespace-nowrap"
+                                        :class="aNumero(cliente.saldo_pendiente) > 0 ? 'text-red-700 font-semibold' : ''">
+                                        {{ aNumero(cliente.saldo_pendiente) > 0 ? formatoMoneda(cliente.saldo_pendiente) : '—' }}
+                                    </td>
+                                    <td class="py-3 px-4 text-center">
                                         <div class="flex item-center justify-center">
                                             <button type="button" title="Ver" @click="openModal(cliente, true)"
                                                 class="w-4 mr-2 transform hover:text-purple-500 hover:scale-110">
@@ -208,39 +297,73 @@ const exportClientes = () => {
             </div>
         </div>
 
-        <JetDialogModal :show="showModal" @close="closeModal">
+        <JetDialogModal :show="showModal" @close="closeModal" max-width="3xl">
             <template #title>
                 {{ isViewMode ? "Ver Cliente" : form.id ? "Editar Cliente" : "Agregar Cliente" }}
             </template>
 
             <template #content>
-                <form @submit.prevent="submitForm">
-                    <div class="mb-4">
+                <form @submit.prevent="submitForm" class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
                         <JetInputLabel for="nombre" value="Nombre *" />
-                        <input id="nombre" v-model="form.nombre" type="text" maxlength="255"
-                            class="mt-1 block w-full border-gray-300 focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50 rounded-md shadow-sm"
-                            :disabled="isViewMode" required />
+                        <input id="nombre" v-model="form.nombre" type="text" maxlength="255" :class="input" :disabled="isViewMode" required />
                         <JetInputError :message="form.errors.nombre" class="mt-2" />
                     </div>
-
-                    <div class="mb-4">
+                    <div>
+                        <JetInputLabel for="tipo_cliente" value="Tipo de cliente *" />
+                        <select id="tipo_cliente" v-model="form.tipo_cliente" :class="input" :disabled="isViewMode">
+                            <option v-for="(etiqueta, clave) in TIPOS_CLIENTE" :key="clave" :value="clave">{{ etiqueta }}</option>
+                        </select>
+                        <JetInputError :message="form.errors.tipo_cliente" class="mt-2" />
+                    </div>
+                    <div>
                         <JetInputLabel for="email" value="Email (opcional)" />
-                        <input id="email" v-model="form.email" type="email" maxlength="255"
-                            class="mt-1 block w-full border-gray-300 focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50 rounded-md shadow-sm"
-                            :disabled="isViewMode" />
+                        <input id="email" v-model="form.email" type="email" maxlength="255" :class="input" :disabled="isViewMode" />
                         <JetInputError :message="form.errors.email" class="mt-2" />
                     </div>
-
-                    <div class="mb-4">
+                    <div>
                         <JetInputLabel for="telefono" value="Teléfono *" />
-                        <input id="telefono" v-model="form.telefono" type="tel" maxlength="20"
-                            class="mt-1 block w-full border-gray-300 focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50 rounded-md shadow-sm"
-                            :disabled="isViewMode" required />
+                        <input id="telefono" v-model="form.telefono" type="tel" maxlength="20" :class="input" :disabled="isViewMode" required />
                         <JetInputError :message="form.errors.telefono" class="mt-2" />
                     </div>
+                    <div>
+                        <JetInputLabel for="nacimiento" value="Fecha de cumpleaños" />
+                        <input id="nacimiento" v-model="form.fecha_nacimiento" type="date" max="9999-12-31" :class="input" :disabled="isViewMode" />
+                        <JetInputError :message="form.errors.fecha_nacimiento" class="mt-2" />
+                    </div>
+                    <div class="grid grid-cols-2 gap-4">
+                        <div>
+                            <JetInputLabel for="descuento" value="Descuento habitual (%)" />
+                            <input id="descuento" v-model="form.descuento_habitual" type="number" min="0" max="100" step="0.01" :class="input" :disabled="isViewMode" />
+                            <JetInputError :message="form.errors.descuento_habitual" class="mt-2" />
+                        </div>
+                        <div>
+                            <JetInputLabel for="credito" value="Días de crédito" />
+                            <input id="credito" v-model="form.dias_credito" type="number" min="0" max="365" step="1" :class="input" :disabled="isViewMode" />
+                            <JetInputError :message="form.errors.dias_credito" class="mt-2" />
+                        </div>
+                    </div>
+                    <p class="sm:col-span-2 -mt-2 text-xs text-gray-500">
+                        El descuento habitual se sugiere automáticamente al vender a este cliente (por ejemplo, 15% a revendedores);
+                        los días de crédito calculan la fecha de vencimiento de sus ventas a crédito.
+                    </p>
+                    <div class="sm:col-span-2">
+                        <JetInputLabel for="preferencias" value="Preferencias o alergias" />
+                        <textarea id="preferencias" v-model="form.preferencias" rows="2" maxlength="1000" :class="input" :disabled="isViewMode"
+                            placeholder="Ej.: sin lactosa, alérgico a frutos secos, prefiere chocolate 70%"></textarea>
+                        <JetInputError :message="form.errors.preferencias" class="mt-2" />
+                    </div>
+                    <div class="sm:col-span-2">
+                        <JetInputLabel for="notas" value="Notas internas" />
+                        <textarea id="notas" v-model="form.notas" rows="2" maxlength="2000" :class="input" :disabled="isViewMode"
+                            placeholder="Contexto para el equipo: horarios de entrega, contacto, acuerdos..."></textarea>
+                        <JetInputError :message="form.errors.notas" class="mt-2" />
+                    </div>
 
-                    <div v-if="editingCliente" class="mb-4 text-sm text-gray-600">
-                        <p><strong>Ventas registradas:</strong> {{ editingCliente.ventas_count ?? 0 }}</p>
+                    <div v-if="editingCliente" class="sm:col-span-2 text-sm text-gray-600">
+                        <p><strong>Ventas registradas:</strong> {{ editingCliente.ventas_count ?? 0 }}
+                            · <strong>Total comprado:</strong> {{ formatoMoneda(editingCliente.total_comprado) }}
+                            · <strong>Saldo pendiente:</strong> {{ formatoMoneda(editingCliente.saldo_pendiente) }}</p>
                         <p><strong>Fecha de creación:</strong> {{ formatoFechaHora(editingCliente.created_at) }}</p>
                         <p><strong>Última actualización:</strong> {{ formatoFechaHora(editingCliente.updated_at) }}</p>
                     </div>
