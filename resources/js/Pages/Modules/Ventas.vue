@@ -11,7 +11,7 @@ import Paginacion from '@/Components/Paginacion.vue';
 import { Line } from 'vue-chartjs';
 import { Chart as ChartJS, Title, Tooltip, Legend, LineElement, LinearScale, PointElement, CategoryScale, Filler } from 'chart.js';
 import { useTabla } from '@/utils/useTabla';
-import { aNumero, formatoMoneda, formatoFecha, formatoFechaHora, fechaEnRango, hoyISO, exportarExcel } from '@/utils/formato';
+import { aNumero, formatoMoneda, formatoFecha, formatoFechaHora, fechaEnRango, hoyISO, descargarLibro } from '@/utils/formato';
 
 ChartJS.register(Title, Tooltip, Legend, LineElement, LinearScale, PointElement, CategoryScale, Filler);
 
@@ -189,18 +189,26 @@ const cambiarEstado = async (venta, estadoId) => {
 };
 
 const exportVentas = () => {
-    exportarExcel(
-        tabla.ordenadas.value.map((v) => ({
-            Fecha: formatoFecha(v.fecha),
-            Cliente: v.cliente?.nombre ?? '',
-            Productos: resumenProductos(v),
-            Total: aNumero(v.total),
-            Estado: estadoDe(v)?.nombre ?? 'Sin estado',
-            'Registrada por': v.usuario?.name ?? '',
+    descargarLibro([{
+        nombre: 'Ventas',
+        titulo: 'Chocolatería · Registro de ventas',
+        columnas: [
+            { clave: 'fecha', titulo: 'Fecha', ancho: 14, alinear: 'center' },
+            { clave: 'cliente', titulo: 'Cliente', ancho: 30 },
+            { clave: 'productos', titulo: 'Productos', ancho: 52 },
+            { clave: 'total', titulo: 'Total', formato: 'moneda', ancho: 16 },
+            { clave: 'estado', titulo: 'Estado', ancho: 16, alinear: 'center' },
+            { clave: 'usuario', titulo: 'Registrada por', ancho: 22 },
+        ],
+        filas: tabla.ordenadas.value.map((v) => ({
+            fecha: formatoFecha(v.fecha),
+            cliente: v.cliente?.nombre ?? '',
+            productos: resumenProductos(v),
+            total: aNumero(v.total),
+            estado: estadoDe(v)?.nombre ?? 'Sin estado',
+            usuario: v.usuario?.name ?? '',
         })),
-        'Ventas',
-        'ventas.xlsx'
-    );
+    }], 'ventas.xlsx');
 };
 
 // ---- Gráfico ----

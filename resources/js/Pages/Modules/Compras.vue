@@ -10,7 +10,7 @@ import Paginacion from '@/Components/Paginacion.vue';
 import { Bar } from 'vue-chartjs';
 import { Chart as ChartJS, Title, Tooltip, Legend, BarElement, LinearScale, CategoryScale } from 'chart.js';
 import { useTabla } from '@/utils/useTabla';
-import { aNumero, formatoMoneda, formatoNumero, formatoFecha, formatoFechaHora, fechaEnRango, hoyISO, exportarExcel } from '@/utils/formato';
+import { aNumero, formatoMoneda, formatoNumero, formatoFecha, formatoFechaHora, fechaEnRango, hoyISO, descargarLibro } from '@/utils/formato';
 
 ChartJS.register(Title, Tooltip, Legend, BarElement, LinearScale, CategoryScale);
 
@@ -136,21 +136,32 @@ const deleteCompra = (compra) => {
 };
 
 const exportCompras = () => {
-  exportarExcel(
-    tabla.ordenadas.value.map((c) => ({
-      Fecha: formatoFecha(c.fecha),
-      Tipo: c.tipoTransaccion,
-      'Materia prima': c.materia_prima?.nombre ?? '',
-      Cantidad: aNumero(c.cantidad),
-      Unidad: c.materia_prima?.unidadMedida ?? '',
-      Monto: aNumero(c.monto),
-      Categoría: c.categoria,
-      Descripción: c.descripcion,
-      Usuario: c.usuario?.name ?? '',
+  descargarLibro([{
+    nombre: 'Compras',
+    titulo: 'Chocolatería · Compras e inventario de materia prima',
+    columnas: [
+      { clave: 'fecha', titulo: 'Fecha', ancho: 14, alinear: 'center' },
+      { clave: 'tipo', titulo: 'Tipo', ancho: 12, alinear: 'center' },
+      { clave: 'materia', titulo: 'Materia prima', ancho: 28 },
+      { clave: 'cantidad', titulo: 'Cantidad', formato: 'numero', ancho: 12 },
+      { clave: 'unidad', titulo: 'Unidad', ancho: 10, alinear: 'center' },
+      { clave: 'monto', titulo: 'Monto', formato: 'moneda', ancho: 16, total: true },
+      { clave: 'categoria', titulo: 'Categoría', ancho: 18 },
+      { clave: 'descripcion', titulo: 'Descripción', ancho: 44 },
+      { clave: 'usuario', titulo: 'Usuario', ancho: 20 },
+    ],
+    filas: tabla.ordenadas.value.map((c) => ({
+      fecha: formatoFecha(c.fecha),
+      tipo: c.tipoTransaccion,
+      materia: c.materia_prima?.nombre ?? '',
+      cantidad: aNumero(c.cantidad),
+      unidad: c.materia_prima?.unidadMedida ?? '',
+      monto: aNumero(c.monto),
+      categoria: c.categoria,
+      descripcion: c.descripcion,
+      usuario: c.usuario?.name ?? '',
     })),
-    'Compras',
-    'compras.xlsx'
-  );
+  }], 'compras.xlsx');
 };
 
 // Gráfico: solo compras reales (los ajustes no son gasto), agrupadas por año-mes en orden cronológico.

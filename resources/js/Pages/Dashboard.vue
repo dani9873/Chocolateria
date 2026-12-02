@@ -9,7 +9,7 @@ import {
     Chart as ChartJS, Title, Tooltip, Legend, LineElement, LinearScale, PointElement,
     CategoryScale, BarElement, Filler,
 } from 'chart.js';
-import { aNumero, formatoMoneda, formatoNumero, formatoFecha, exportarExcel } from '@/utils/formato';
+import { aNumero, formatoMoneda, formatoNumero, formatoFecha, descargarLibro } from '@/utils/formato';
 
 ChartJS.register(Title, Tooltip, Legend, LineElement, LinearScale, PointElement, CategoryScale, BarElement, Filler);
 
@@ -210,41 +210,88 @@ const estadosOptions = barrasHorizontales((v) => `${formatoNumero(v, 0)} venta(s
 const exportarDatos = () => {
     if (!datos.value) return;
     const r = rango.value;
-    const filas = [
-        ['Período', `${formatoFecha(r.inicio)} – ${formatoFecha(r.fin)}`],
-        ['Ventas totales (Q)', ventas.value.total],
-        ['Número de ventas', ventas.value.cantidad],
-        ['Ticket promedio (Q)', ventas.value.ticketPromedio ?? 'Sin datos'],
-        ['Crecimiento vs. período anterior (%)', ventas.value.crecimiento ?? 'Sin datos'],
-        ['Clientes activos', clientes.value.activos],
-        ['Clientes inactivos', clientes.value.inactivos],
-        ['Clientes nuevos', clientes.value.nuevos],
-        ['Frecuencia de compra (días)', clientes.value.frecuenciaCompraDias ?? 'Sin datos'],
-        ['Retención de clientes (%)', clientes.value.retencion ?? 'Sin datos'],
-        ['Valor del inventario (Q)', inventario.value.valorInventario],
-        ['Rotación de inventario', inventario.value.rotacion ?? 'Sin datos'],
-        ['Días de inventario restante', inventario.value.diasInventarioRestante ?? 'Sin datos'],
-        ['Alertas de stock bajo', inventario.value.alertasStockBajo],
-        ['Ingresos brutos (Q)', finanzas.value.ingresosBrutos],
-        ['Costo de materia prima vendida (Q)', finanzas.value.costoMateriaPrima],
-        ['Ingresos netos (Q)', finanzas.value.ingresosNetos],
-        ['Margen de ganancia (%)', finanzas.value.margen ?? 'Sin datos'],
-        ['Gastos en materia prima (Q)', finanzas.value.gastosMateriaPrima],
-        ['Tiempo de procesamiento de ventas (h)', eficiencia.value.tiempoProcesamientoHoras ?? 'Sin datos'],
-        ['Tiempo de reposición (días)', eficiencia.value.tiempoReposicionDias ?? 'Sin datos'],
-        ['Ventas por usuario', eficiencia.value.ventasPorUsuario ?? 'Sin datos'],
-    ].map(([Indicador, Valor]) => ({ Indicador, Valor }));
-
-    const serie = puntosSerie.value.map((p) => ({ Fecha: p.etiqueta, 'Ventas (Q)': p.total, Transacciones: p.cantidad }));
-    const top = productosMasVendidos.value.map((p) => ({ Producto: p.nombre, Unidades: p.cantidad, 'Ingresos (Q)': p.ingresos }));
-
-    import('xlsx').then((XLSX) => {
-        const libro = XLSX.utils.book_new();
-        XLSX.utils.book_append_sheet(libro, XLSX.utils.json_to_sheet(filas), 'KPIs');
-        if (serie.length) XLSX.utils.book_append_sheet(libro, XLSX.utils.json_to_sheet(serie), 'Ventas por fecha');
-        if (top.length) XLSX.utils.book_append_sheet(libro, XLSX.utils.json_to_sheet(top), 'Más vendidos');
-        XLSX.writeFile(libro, `kpis_${r.inicio}_a_${r.fin}.xlsx`);
+    const periodo = `Período: ${formatoFecha(r.inicio)} – ${formatoFecha(r.fin)}`;
+    const sd = 'Sin datos';
+    const kpi = (categoria, indicador, valor, formato) => ({
+        categoria, indicador, valor: { valor: valor ?? sd, formato: valor == null ? 'texto' : formato },
     });
+
+    const resumen = [
+        kpi('Ventas', 'Ventas totales', ventas.value.total, 'moneda'),
+        kpi('Ventas', 'Número de ventas', ventas.value.cantidad, 'entero'),
+        kpi('Ventas', 'Ticket promedio', ventas.value.ticketPromedio, 'moneda'),
+        kpi('Ventas', 'Crecimiento vs. período anterior', ventas.value.crecimiento, 'porcentaje'),
+        kpi('Clientes', 'Clientes activos', clientes.value.activos, 'entero'),
+        kpi('Clientes', 'Clientes inactivos', clientes.value.inactivos, 'entero'),
+        kpi('Clientes', 'Clientes nuevos', clientes.value.nuevos, 'entero'),
+        kpi('Clientes', 'Frecuencia de compra (días)', clientes.value.frecuenciaCompraDias, 'numero'),
+        kpi('Clientes', 'Retención de clientes', clientes.value.retencion, 'porcentaje'),
+        kpi('Inventario', 'Valor del inventario', inventario.value.valorInventario, 'moneda'),
+        kpi('Inventario', 'Rotación de inventario', inventario.value.rotacion, 'numero'),
+        kpi('Inventario', 'Días de inventario restante', inventario.value.diasInventarioRestante, 'numero'),
+        kpi('Inventario', 'Alertas de stock bajo', inventario.value.alertasStockBajo, 'entero'),
+        kpi('Finanzas', 'Ingresos brutos', finanzas.value.ingresosBrutos, 'moneda'),
+        kpi('Finanzas', 'Costo de materia prima vendida', finanzas.value.costoMateriaPrima, 'moneda'),
+        kpi('Finanzas', 'Ingresos netos', finanzas.value.ingresosNetos, 'moneda'),
+        kpi('Finanzas', 'Margen de ganancia', finanzas.value.margen, 'porcentaje'),
+        kpi('Finanzas', 'Gastos en materia prima', finanzas.value.gastosMateriaPrima, 'moneda'),
+        kpi('Eficiencia', 'Tiempo de procesamiento de ventas (h)', eficiencia.value.tiempoProcesamientoHoras, 'numero'),
+        kpi('Eficiencia', 'Tiempo de reposición (días)', eficiencia.value.tiempoReposicionDias, 'numero'),
+        kpi('Eficiencia', 'Ventas por usuario', eficiencia.value.ventasPorUsuario, 'numero'),
+    ];
+
+    const hojas = [{
+        nombre: 'KPIs',
+        titulo: 'Chocolatería · Indicadores del negocio',
+        subtitulo: periodo,
+        sinFiltro: true,
+        columnas: [
+            { clave: 'categoria', titulo: 'Categoría', ancho: 18, agrupar: true },
+            { clave: 'indicador', titulo: 'Indicador', ancho: 42 },
+            { clave: 'valor', titulo: 'Valor', ancho: 22, alinear: 'right' },
+        ],
+        filas: resumen,
+    }];
+
+    if (puntosSerie.value.length) {
+        hojas.push({
+            nombre: 'Ventas por fecha',
+            titulo: 'Chocolatería · Ventas por fecha',
+            subtitulo: periodo,
+            columnas: [
+                { clave: 'fecha', titulo: 'Fecha', ancho: 18, alinear: 'center' },
+                { clave: 'total', titulo: 'Ventas', formato: 'moneda', ancho: 18, total: true },
+                { clave: 'cantidad', titulo: 'Transacciones', formato: 'entero', ancho: 16, total: true },
+            ],
+            filas: puntosSerie.value.map((p) => ({ fecha: p.etiqueta, total: aNumero(p.total), cantidad: aNumero(p.cantidad) })),
+        });
+    }
+    if (productosMasVendidos.value.length) {
+        hojas.push({
+            nombre: 'Más vendidos',
+            titulo: 'Chocolatería · Productos más vendidos',
+            subtitulo: periodo,
+            columnas: [
+                { clave: 'producto', titulo: 'Producto', ancho: 38 },
+                { clave: 'unidades', titulo: 'Unidades', formato: 'entero', ancho: 14, total: true },
+                { clave: 'ingresos', titulo: 'Ingresos', formato: 'moneda', ancho: 18, total: true },
+            ],
+            filas: productosMasVendidos.value.map((p) => ({ producto: p.nombre, unidades: aNumero(p.cantidad), ingresos: aNumero(p.ingresos) })),
+        });
+    }
+    if (estadosVentas.value.length) {
+        hojas.push({
+            nombre: 'Estados de ventas',
+            titulo: 'Chocolatería · Ventas por estado',
+            subtitulo: periodo,
+            columnas: [
+                { clave: 'estado', titulo: 'Estado', ancho: 22 },
+                { clave: 'cantidad', titulo: 'Ventas', formato: 'entero', ancho: 14, total: true },
+            ],
+            filas: estadosVentas.value.map((e) => ({ estado: e.nombre, cantidad: aNumero(e.cantidad) })),
+        });
+    }
+    descargarLibro(hojas, `kpis_${r.inicio}_a_${r.fin}.xlsx`);
 };
 </script>
 

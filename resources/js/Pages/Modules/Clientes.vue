@@ -8,7 +8,7 @@ import JetInputLabel from '@/Components/InputLabel.vue';
 import JetInputError from '@/Components/InputError.vue';
 import Paginacion from '@/Components/Paginacion.vue';
 import { useTabla } from '@/utils/useTabla';
-import { formatoFechaHora, fechaEnRango, exportarExcel } from '@/utils/formato';
+import { formatoFechaHora, fechaEnRango, descargarLibro } from '@/utils/formato';
 
 const props = defineProps({
     clientes: { type: Array, default: () => [] },
@@ -90,17 +90,24 @@ const deleteCliente = (cliente) => {
 };
 
 const exportClientes = () => {
-    exportarExcel(
-        tabla.ordenadas.value.map((c) => ({
-            Nombre: c.nombre,
-            Email: c.email ?? '',
-            Teléfono: c.telefono,
-            Ventas: c.ventas_count ?? 0,
-            'Fecha de creación': formatoFechaHora(c.created_at),
+    descargarLibro([{
+        nombre: 'Clientes',
+        titulo: 'Chocolatería · Listado de clientes',
+        columnas: [
+            { clave: 'nombre', titulo: 'Nombre', ancho: 30 },
+            { clave: 'email', titulo: 'Correo electrónico', ancho: 34 },
+            { clave: 'telefono', titulo: 'Teléfono', ancho: 16, alinear: 'center' },
+            { clave: 'ventas', titulo: 'Ventas', formato: 'entero', ancho: 12, total: true },
+            { clave: 'creado', titulo: 'Fecha de creación', ancho: 24, alinear: 'center' },
+        ],
+        filas: tabla.ordenadas.value.map((c) => ({
+            nombre: c.nombre,
+            email: c.email ?? '',
+            telefono: c.telefono,
+            ventas: c.ventas_count ?? 0,
+            creado: formatoFechaHora(c.created_at),
         })),
-        'Clientes',
-        'clientes.xlsx'
-    );
+    }], 'clientes.xlsx');
 };
 </script>
 

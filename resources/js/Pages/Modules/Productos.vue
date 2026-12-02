@@ -8,7 +8,7 @@ import JetInputLabel from '@/Components/InputLabel.vue';
 import JetInputError from '@/Components/InputError.vue';
 import Paginacion from '@/Components/Paginacion.vue';
 import { useTabla } from '@/utils/useTabla';
-import { aNumero, formatoMoneda, formatoNumero, exportarExcel } from '@/utils/formato';
+import { aNumero, formatoMoneda, formatoNumero, descargarLibro } from '@/utils/formato';
 
 const props = defineProps({
     productos: { type: Array, default: () => [] },
@@ -114,21 +114,30 @@ const deleteProducto = (producto) => {
 };
 
 const exportProductos = () => {
-    exportarExcel(
-        tabla.ordenadas.value.map((p) => ({
-            Nombre: p.nombre,
-            Categoría: p.categoria,
-            Precio: aNumero(p.precio),
-            'Costo materia prima': Number(costoReceta(p).toFixed(2)),
-            Disponible: p.cantidadDisponible,
-            'Stock mínimo': p.stock_minimo,
-            Receta: (p.materias_primas ?? [])
+    descargarLibro([{
+        nombre: 'Productos',
+        titulo: 'Chocolatería · Catálogo de productos',
+        columnas: [
+            { clave: 'nombre', titulo: 'Nombre', ancho: 34 },
+            { clave: 'categoria', titulo: 'Categoría', ancho: 16 },
+            { clave: 'precio', titulo: 'Precio', formato: 'moneda', ancho: 14 },
+            { clave: 'costo', titulo: 'Costo materia prima', formato: 'moneda', ancho: 22 },
+            { clave: 'disponible', titulo: 'Disponible', formato: 'entero', ancho: 13, total: true },
+            { clave: 'minimo', titulo: 'Stock mínimo', formato: 'entero', ancho: 14 },
+            { clave: 'receta', titulo: 'Receta', ancho: 60 },
+        ],
+        filas: tabla.ordenadas.value.map((p) => ({
+            nombre: p.nombre,
+            categoria: p.categoria,
+            precio: aNumero(p.precio),
+            costo: Number(costoReceta(p).toFixed(2)),
+            disponible: aNumero(p.cantidadDisponible),
+            minimo: aNumero(p.stock_minimo),
+            receta: (p.materias_primas ?? [])
                 .map((mp) => `${mp.nombre}: ${formatoNumero(mp.pivot.cantidad_por_unidad, 3)} ${mp.unidadMedida}`)
                 .join(', '),
         })),
-        'Productos',
-        'productos.xlsx'
-    );
+    }], 'productos.xlsx');
 };
 
 const openRawMaterialModal = (producto = null) => {

@@ -8,7 +8,7 @@ import JetInputLabel from '@/Components/InputLabel.vue';
 import JetInputError from '@/Components/InputError.vue';
 import Paginacion from '@/Components/Paginacion.vue';
 import { useTabla } from '@/utils/useTabla';
-import { aNumero, formatoMoneda, formatoNumero, exportarExcel } from '@/utils/formato';
+import { aNumero, formatoMoneda, formatoNumero, descargarLibro } from '@/utils/formato';
 
 const props = defineProps({
   materiasPrimas: { type: Array, default: () => [] },
@@ -113,19 +113,28 @@ const deleteMateriaPrima = (materiaPrima) => {
 };
 
 const exportMateriasPrimas = () => {
-  exportarExcel(
-    tabla.ordenadas.value.map((mp) => ({
-      Nombre: mp.nombre,
-      Disponible: aNumero(mp.cantidadDisponible),
-      'Stock mínimo': aNumero(mp.stock_minimo),
-      Unidad: mp.unidadMedida,
-      'Costo unitario': aNumero(mp.costoUnitario),
-      'Valor en inventario': Number(valorInventario(mp).toFixed(2)),
-      'Usada en': (mp.productos ?? []).map((p) => p.nombre).join(', '),
+  descargarLibro([{
+    nombre: 'Materias Primas',
+    titulo: 'Chocolatería · Inventario de materias primas',
+    columnas: [
+      { clave: 'nombre', titulo: 'Nombre', ancho: 30 },
+      { clave: 'disponible', titulo: 'Disponible', formato: 'numero', ancho: 14 },
+      { clave: 'minimo', titulo: 'Stock mínimo', formato: 'numero', ancho: 14 },
+      { clave: 'unidad', titulo: 'Unidad', ancho: 10, alinear: 'center' },
+      { clave: 'costo', titulo: 'Costo unitario', formato: 'moneda', ancho: 16 },
+      { clave: 'valor', titulo: 'Valor en inventario', formato: 'moneda', ancho: 20, total: true },
+      { clave: 'usada', titulo: 'Usada en', ancho: 50 },
+    ],
+    filas: tabla.ordenadas.value.map((mp) => ({
+      nombre: mp.nombre,
+      disponible: aNumero(mp.cantidadDisponible),
+      minimo: aNumero(mp.stock_minimo),
+      unidad: mp.unidadMedida,
+      costo: aNumero(mp.costoUnitario),
+      valor: Number(valorInventario(mp).toFixed(2)),
+      usada: (mp.productos ?? []).map((p) => p.nombre).join(', '),
     })),
-    'Materias Primas',
-    'materias_primas.xlsx'
-  );
+  }], 'materias_primas.xlsx');
 };
 
 const inventarioSeleccionado = computed(() =>

@@ -1,5 +1,3 @@
-import * as XLSX from 'xlsx';
-
 const moneda = new Intl.NumberFormat('es-GT', { style: 'currency', currency: 'GTQ' });
 
 export const aNumero = (valor) => {
@@ -49,9 +47,4 @@ export const fechaEnRango = (valor, inicio, fin) => {
     return (!inicio || fecha >= inicio) && (!fin || fecha <= fin);
 };
 
-export const exportarExcel = (filas, hoja, archivo) => {
-    const worksheet = XLSX.utils.json_to_sheet(filas);
-    const workbook = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(workbook, worksheet, hoja);
-    XLSX.writeFile(workbook, archivo);
-};
+export { descargarLibro } from './excel';
